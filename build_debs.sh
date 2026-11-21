@@ -6,7 +6,9 @@
 #   1. Installs the required system and build dependencies.
 #   2. Determines the Onboard version from setup.py.
 #   3. Cleans previous build files.
-#   4. Copies the source code to a temporary directory and creates a tarball.
+#   4. Exports the committed source (git archive HEAD) into a tarball and
+#      unpacks it in a temporary directory. Uncommitted changes and ignored
+#      build leftovers (.pybuild/, in-tree *.so, ...) never reach the package.
 #   5. Builds the Debian packages.
 #   6. Moves the generated files to the "./build/debs" directory.
 #
@@ -18,7 +20,22 @@
 SCRIPT_PATH="$(cd -- "$(dirname "$0")" >/dev/null 2>&1; pwd -P)"
 OUTPUT_DIR="$SCRIPT_PATH/build/debs"
 # Define base dependencies
-REQUIRED_DEPENDENCIES="python3 dpkg-dev tar wget build-essential debhelper"
+REQUIRED_DEPENDENCIES="python3 dpkg-dev tar wget build-essential debhelper git"
+
+# The package is built from the committed state only. Refuse to run outside
+# a git checkout and warn loudly if the working tree differs from HEAD.
+if ! git -C "$SCRIPT_PATH" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "Error: $SCRIPT_PATH is not a git checkout; build_debs.sh packages HEAD via git archive."
+    exit 1
+fi
+if [[ -n "$(git -C "$SCRIPT_PATH" status --porcelain --untracked-files=no)" ]]; then
+    echo "WARNING: uncommitted changes in the working tree are NOT included in the package:"
+    git -C "$SCRIPT_PATH" status --short --untracked-files=no
+    if [[ "${ALLOW_DIRTY:-}" != "1" ]]; then
+        echo "Commit them first, or set ALLOW_DIRTY=1 to build HEAD anyway."
+        exit 1
+    fi
+fi
 
 
 while ! sudo -n true 2>/dev/null; do
@@ -82,13 +99,18 @@ echo "Create temporary build directory: $BUILD_PATH"
 mkdir -p "$BUILD_PATH"
 cd "$BUILD_PATH"
 
-echo "Copy sources to $BUILD_PATH/onboard-${ONBOARD_VERSION}"
-cp -Rp "$SCRIPT_PATH" "$BUILD_PATH/onboard-${ONBOARD_VERSION}"
-
-# Create the tarball
+# Create the tarball from the committed state and unpack it
 TARBALL_NAME="onboard_${UPSTREAM_VERSION}.orig.tar.gz"
-echo "Creating tarball $BUILD_PATH/$TARBALL_NAME"
-tar --exclude='.git' --exclude='.gitignore' --exclude='build' -cvzf "$BUILD_PATH/$TARBALL_NAME" "onboard-${ONBOARD_VERSION}"
+COMMIT=$(git -C "$SCRIPT_PATH" rev-parse --short HEAD)
+echo "Creating tarball $BUILD_PATH/$TARBALL_NAME from commit $COMMIT"
+if ! git -C "$SCRIPT_PATH" archive --format=tar.gz \
+        --prefix="onboard-${ONBOARD_VERSION}/" \
+        -o "$BUILD_PATH/$TARBALL_NAME" HEAD; then
+    echo "Error: git archive failed."
+    rm -Rf "$BUILD_PATH"
+    exit 1
+fi
+tar -xzf "$TARBALL_NAME"
 
 cd "$BUILD_PATH/onboard-${ONBOARD_VERSION}"
 
