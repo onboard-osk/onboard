@@ -25,6 +25,7 @@
 from __future__ import division, print_function, unicode_literals
 
 from math import pi, sin, cos, sqrt
+import sys
 
 import cairo
 from Onboard.Version import require_gi_versions
@@ -49,6 +50,11 @@ from Onboard.Config import Config
 config = Config()
 
 PangoUnscale = 1.0 / Pango.SCALE
+
+
+def create_pango_context():
+    """Create a Pango context from GTK4's default Cairo font map."""
+    return PangoCairo.FontMap.get_default().create_context()
 
 
 class Key(KeyCommon):
@@ -80,12 +86,10 @@ class Key(KeyCommon):
     def get_pango_layout(text, font_size, slot = 0):
         # work around memory leak (gnome #599730)
         if Key._pango_layouts is None:
-            # use PangoCairo.create_layout once it works with gi (pango >= 1.29.1)
-            #Key._pango_layouts = PangoCairo.create_layout(context)
             Key._pango_layouts = (
-                Pango.Layout(context = Gdk.pango_context_get()),
-                Pango.Layout(context = Gdk.pango_context_get()),
-                Pango.Layout(context = Gdk.pango_context_get()))
+                Pango.Layout(context=create_pango_context()),
+                Pango.Layout(context=create_pango_context()),
+                Pango.Layout(context=create_pango_context()))
 
         layout = Key._pango_layouts[slot]
         Key.prepare_pango_layout(layout, text, font_size)
@@ -191,7 +195,9 @@ class RectKey(Key, RectKeyCommon, DwellProgress):
         self.draw(cr)
         cr.restore()
 
-        Gdk.flush()  # else artefacts in labels and images on Nexus 7, Raring
+        display = Gdk.Display.get_default()
+        if display:
+            display.flush()
 
         return surface, clip_rect
 
@@ -624,7 +630,7 @@ class RectKey(Key, RectKeyCommon, DwellProgress):
         """
         Draws the key's optional image.
         Fixme: merge with draw_label, can't do this for 0.99 because
-        the Gdk.flush() workaround on the nexus 7 might fail.
+        the display.flush() workaround on the nexus 7 might fail.
         """
         if not self.image_filenames or not self.show_image:
             return
@@ -821,8 +827,8 @@ class RectKey(Key, RectKeyCommon, DwellProgress):
 
     def calc_label_base_extents(self, label):
         """ Calculate font-size independent extents. """
-        cr = Gdk.pango_context_get()
-        layout = Pango.Layout(cr)
+        context = create_pango_context()
+        layout = Pango.Layout(context)
         BASE_FONTDESCRIPTION_SIZE = 10000000
         self.prepare_pango_layout(layout, label, BASE_FONTDESCRIPTION_SIZE)
         w, h = layout.get_size()   # In Pango units
@@ -1273,6 +1279,48 @@ class PixBufScaled:
         self._real_height = self._pixbuf.get_height()
         self._width = self._real_width / scale
         self._height = self._real_height / scale
+        self._cairo_surface = None
+        self._cairo_surface_data = None
+
+    def _get_cairo_surface(self):
+        if self._cairo_surface is None:
+            pixbuf = self._pixbuf
+            width = pixbuf.get_width()
+            height = pixbuf.get_height()
+            rowstride = pixbuf.get_rowstride()
+            n_channels = pixbuf.get_n_channels()
+            has_alpha = pixbuf.get_has_alpha()
+            pixels = memoryview(pixbuf.get_pixels())
+            stride = width * 4
+            data = bytearray(stride * height)
+            little_endian = sys.byteorder == "little"
+
+            for y in range(height):
+                for x in range(width):
+                    source = y * rowstride + x * n_channels
+                    red = pixels[source]
+                    green = pixels[source + 1]
+                    blue = pixels[source + 2]
+                    alpha = pixels[source + 3] if has_alpha else 255
+                    target = y * stride + x * 4
+                    red = (red * alpha + 127) // 255
+                    green = (green * alpha + 127) // 255
+                    blue = (blue * alpha + 127) // 255
+                    if little_endian:
+                        data[target:target + 4] = bytes(
+                            (blue, green, red, alpha))
+                    else:
+                        data[target:target + 4] = bytes(
+                            (alpha, red, green, blue))
+
+            self._cairo_surface_data = data
+            self._cairo_surface = cairo.ImageSurface.create_for_data(
+                data, cairo.FORMAT_ARGB32, width, height, stride)
+
+        return self._cairo_surface
+
+    def _set_source_pixbuf(self, context):
+        context.set_source_surface(self._get_cairo_surface(), 0, 0)
 
     def draw(self, context, rect, rgba, image_style):
         """
@@ -1288,7 +1336,7 @@ class PixBufScaled:
 
         # colored?
         if image_style == ImageStyle.MULTI_COLOR:
-            Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+            self._set_source_pixbuf(context)
             context.paint()
 
         # grayscale?
@@ -1296,7 +1344,7 @@ class PixBufScaled:
             # gdk_pixbuf_saturate_and_pixelate ()
             if 0:
                 # must have non-black background
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 pattern = context.get_source()
                 k = 1 / 256.0
                 context.set_source_rgb(k, k, k)
@@ -1305,15 +1353,15 @@ class PixBufScaled:
                 # cairo.OPERATOR_HSL_LUMINOSITY doesn't exist in python bindings
                 # CAIRO_OPERATOR_HSL_LUMINOSITY = 28
                 context.set_operator(28)
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 context.paint()
             elif 0:
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 context.paint()
 
                 import colorsys
                 rgb = colorsys.hls_to_rgb(0, 0.5, 0.2)
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 pattern = context.get_source()
 
                 context.set_source_rgb(*rgb)
@@ -1321,12 +1369,12 @@ class PixBufScaled:
                 context.paint()
             else:
 
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 pattern = context.get_source()
 
                 context.push_group_with_content(cairo.CONTENT_COLOR_ALPHA)
 
-                Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+                self._set_source_pixbuf(context)
                 context.paint()
 
                 import colorsys
@@ -1342,7 +1390,7 @@ class PixBufScaled:
 
         # single color
         else:
-            Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+            self._set_source_pixbuf(context)
             pattern = context.get_source()
             context.set_source_rgba(*rgba)
             context.mask(pattern)

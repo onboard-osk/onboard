@@ -74,14 +74,14 @@ for fn in args:
         for line in f:
             line = line.rstrip()
 
-            m = re.search('<\s*object\s+(.*)>', line)
+            m = re.search(r'<\s*object\s+(.*)>', line)
             if m:
                 attrs = m.groups()[0]
 
-                m = re.search('class\s*=\s*["\'](\w*)["\']', attrs)
+                m = re.search(r'class\s*=\s*["\'](\w*)["\']', attrs)
                 cls = m.groups()[0] if m else None
 
-                m = re.search('id\s*=\s*["\']([^"\']+)["\']', attrs)
+                m = re.search(r'id\s*=\s*["\']([^"\']+)["\']', attrs)
                 id_ = m.groups()[0] if m else None
 
                 if id_ is None:

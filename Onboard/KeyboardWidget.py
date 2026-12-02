@@ -26,12 +26,14 @@ from __future__ import division, print_function, unicode_literals
 import sys
 import time
 from math import sin, pi
-from gi.repository          import GLib, Gdk, Gtk
+from gi.repository          import GLib, Gdk, Gtk, Gio, Graphene
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
 
-from Onboard.TouchInput     import TouchInput, InputSequence
+from Onboard.TouchInput     import TouchInput, InputSequence, \
+                                   get_event_root_point
+from Onboard.XInput         import get_root_pointer
 from Onboard.Keyboard       import EventType
 from Onboard.KeyboardPopups import LayoutPopup, KeyboardPopup, \
                                    LayoutBuilderAlternatives, \
@@ -46,7 +48,7 @@ from Onboard.definitions    import Handle, HandleFunction
 from Onboard.WindowUtils    import WindowManipulator, \
                                    canvas_to_root_window_rect, \
                                    canvas_to_root_window_point, \
-                                   get_monitor_dimensions
+                                   get_monitor_dimensions, _run_dialog
 from Onboard               import WaylandUtils
 
 ### Logging ###
@@ -118,8 +120,7 @@ class InactivityTimer(Timer):
         window = self._keyboard.get_kbd_window()
         if not window:
             return False
-        screen = window.get_screen()
-        return screen and  screen.is_composited() and \
+        return window.get_display() is not None and \
                config.is_inactive_transparency_enabled() and \
                config.window.enable_inactive_transparency and \
                not config.xid_mode
@@ -298,8 +299,6 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         LayoutView.__init__(self, keyboard)
         TouchInput.__init__(self)
 
-        self.set_app_paintable(True)
-
         self.canvas_rect = Rect()
         self._opacity = 1.0
 
@@ -344,41 +343,45 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         self._suggestion_menu = SuggestionMenu(self)
         self._symbol_search_popup = None
 
-        #self.set_double_buffered(False)
-        self.set_app_paintable(True)
-
         # no tooltips when embedding, gnome-screen-saver flickers (Oneiric)
         if not config.xid_mode:
             self.set_has_tooltip(True) # works only at window creation -> always on
 
-        self.connect("parent-set",           self._on_parent_set)
-        self.connect("draw",                 self._on_draw)
+        self.connect("notify::parent",       self._on_parent_changed)
         self.connect("query-tooltip",        self._on_query_tooltip)
-        self.connect("configure-event",      self._on_configure_event)
+        self.connect("resize",               self._on_resize)
+        self.set_draw_func(self._on_draw)
 
         self._update_double_click_time()
 
-        self._hovered_key = False
+        self._hovered_key = None
         # Pointer recovery state
         self._pointer_poll_id = None
         self._last_pointer_inside = None
-        self.connect("motion-notify-event", self.on_motion)
-        self.connect("leave-notify-event", self.on_mouse_leave)
-        self.set_events(Gdk.EventMask.POINTER_MOTION_MASK |
-                        Gdk.EventMask.LEAVE_NOTIFY_MASK |
-                        self.get_events())
-        
+        self._pointer_controller = Gtk.EventControllerMotion()
+        self._pointer_controller.set_propagation_phase(
+            Gtk.PropagationPhase.TARGET)
+        self._pointer_controller.connect("motion", self._on_hover_motion)
+        self._pointer_controller.connect("leave", self._on_hover_leave)
+        self.add_controller(self._pointer_controller)
+
         self.show()
-        
-    def on_mouse_leave(self, widget, event):
+
+    def _on_hover_motion(self, controller, x, y):
+        self.on_motion(x, y)
+
+    def _on_hover_leave(self, controller):
+        self.on_mouse_leave()
+
+    def on_mouse_leave(self):
         if self._hovered_key:
             self._hovered_key.hover = False
             self._hovered_key.invalidate_key()
             self._hovered_key = None
         self.queue_draw()
 
-    def on_motion(self, widget, event):
-        top_key = self.get_key_at_location((int(event.x), int(event.y)))
+    def on_motion(self, x, y):
+        top_key = self.get_key_at_location((int(x), int(y)))
 
         if self._hovered_key:
             self._hovered_key.hover = False
@@ -387,7 +390,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
             top_key.hover = True
             top_key.invalidate_key()
         else:
-            self._hovered_key = False
+            self._hovered_key = None
 
         self._hovered_key = top_key
         self.queue_draw()
@@ -421,7 +424,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         """ called when the layout has been loaded """
         LayoutView.on_layout_loaded(self)
 
-    def _on_parent_set(self, widget, old_parent):
+    def _on_parent_changed(self, widget, _pspec):
         win = self.get_kbd_window()
         if win:
             self.touch_handles.set_window(win)
@@ -456,9 +459,8 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
         # Start with low opacity to stop opacity flashing
         # when inactive transparency is enabled.
-        screen = self.get_screen()
-        if screen and screen.is_composited() and \
-           self.inactivity_timer.is_enabled():
+        display = self.get_display()
+        if display and self.inactivity_timer.is_enabled():
             self.set_opacity(0.05)  # keep it slightly visible just in case
 
         # transition to initial opacity
@@ -479,10 +481,9 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
             self.invalidate_for_resize()
 
-            win = window.get_window()
-            if win:
-                context = win.cairo_create()
-                self.render(context)
+            # GTK4 renders through the DrawingArea draw callback. Layout and
+            # caches are prepared here; don't create a GDK3 recording context.
+            self.queue_draw()
 
     def is_new_layout_size(self, w, h):
         return self.canvas_rect.w != w or \
@@ -541,7 +542,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         orientation_co = self.get_kbd_window().get_orientation_config_object()
         keep_aspect = config.is_keep_frame_aspect_ratio_enabled(orientation_co)
         xembedding = config.xid_mode
-        unity_greeter = config.launched_by == config.LAUNCHER_UNITY_GREETER
+        unity_greeter = config.launched_by == config.LAUNCHER_ARCTICA_GREETER
 
         x_align = 0.5
         aspect_change_range = (0, 100)
@@ -731,11 +732,6 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
     def _init_opacity_transition(self, var, target_value, duration):
 
-        # No fade delay for screens that can't fade (unity-2d)
-        screen = self.get_screen()
-        if screen and not screen.is_composited():
-            duration = 0.0
-
         target_value = 1.0 if target_value else 0.0
 
         return self._init_transition(var, target_value, duration)
@@ -860,8 +856,15 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
     def _on_click_timer(self):
         """ poll for mouse click outside of onboards window """
-        rootwin = Gdk.get_default_root_window()
-        dunno, x, y, mask = rootwin.get_pointer()
+        pointer = get_root_pointer()
+        if pointer is None:
+            # GTK4 has no cross-backend root-pointer polling API. XInput's
+            # root-window events remain the primary outside-click mechanism.
+            _logger.debug("Root pointer polling unavailable; stop polling")
+            self.stop_click_polling()
+            self.keyboard.on_cancel_outside_click()
+            return False
+        x, y, mask = pointer
         if mask & BUTTON123_MASK:
             self._outside_click_detected = True
             self._outside_click_button_mask = mask
@@ -981,9 +984,8 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
             hit = WindowManipulator.hit_test_move_resize(self, point)
         return hit
 
-    def _on_configure_event(self, widget, user_data):
-        if self.is_new_layout_size(self.get_allocated_width(),
-                                   self.get_allocated_height()):
+    def _on_resize(self, widget, width, height):
+        if self.is_new_layout_size(width, height):
             self.update_layout()
             self.update_touch_handles_positions()
             self.invalidate_for_resize(self._lod)
@@ -1001,7 +1003,8 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         # ignore unreliable touch enter event for inactivity timer
         # -> smooths startup, only one transition in set_startup_visibility()
         source_device = event.get_source_device()
-        source = source_device.get_source()
+        source = source_device.get_source() if source_device else \
+                 Gdk.InputSource.MOUSE
         if source != Gdk.InputSource.TOUCHSCREEN:
 
             # stop inactivity timer
@@ -1040,7 +1043,8 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         # Start inactivity timer, but ignore the unreliable
         # leave event for touch input.
         source_device = event.get_source_device()
-        source = source_device.get_source()
+        source = source_device.get_source() if source_device else \
+                 Gdk.InputSource.MOUSE
         if source != Gdk.InputSource.TOUCHSCREEN:
             if self.inactivity_timer.is_enabled():
                 self.inactivity_timer.begin_transition(False)
@@ -1058,6 +1062,15 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
     def on_input_sequence_begin(self, sequence):
         """ Button press/touch begin """
+        # DDE/KWin activates the keyboard on click even though its
+        # WM_HINTS say input=False. Hand the X input focus back to the
+        # application the user was typing in before we synthesize keys.
+        window = self.get_kbd_window()
+        if window is not None:
+            restore = getattr(window, "restore_input_focus", None)
+            if restore is not None:
+                restore()
+
         self.keyboard.on_activity_detected()
 
         self.stop_click_polling()
@@ -1454,10 +1467,10 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
     def update_touch_handles_positions(self):
         self.touch_handles.update_positions(self.get_keyboard_frame_rect())
 
-    def _on_draw(self, widget, context):
+    def _on_draw(self, widget, context, width, height):
         context.push_group()
 
-        decorated = LayoutView.draw(self, widget, context)
+        decorated = LayoutView.draw(self, context)
 
         # draw touch handles (enlarged move and resize handles)
         if self.touch_handles.active:
@@ -1499,21 +1512,21 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
     def _pointer_poll_cb(self):
         try:
-            window = self.get_window()
-            if not window:
+            native = self.get_native()
+            surface = native.get_surface() if native else None
+            if not surface:
                 return True
 
-            display = Gdk.Display.get_default()
+            display = self.get_display()
             seat = display.get_default_seat()
             device = seat.get_pointer()
-            screen, x, y = device.get_position()
-            wx, wy = window.get_root_coords(0, 0)
-            alloc = self.get_allocation()
-
-            inside = (
-                wx <= x <= wx + alloc.width and
-                wy <= y <= wy + alloc.height
-            )
+            hit_surface, x, y = device.get_surface_at_position()
+            if hit_surface is not surface:
+                inside = False
+            else:
+                ok, x, y = native.compute_point(
+                    self, Graphene.Point(x=x, y=y))
+                inside = ok and self.canvas_rect.is_point_within((x, y))
 
             last = getattr(self, "_last_pointer_inside", None)
 
@@ -1627,9 +1640,8 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         Returns bounding rectangles of key in in root window coordinates.
         """
         r = key.get_canvas_border_rect()
-        x0, y0 = self.get_window().get_root_coords(r.x, r.y)
-        x1, y1 = self.get_window().get_root_coords(r.x + r.w,
-                                                   r.y + r.h)
+        x0, y0 = get_event_root_point(self, (r.x, r.y))
+        x1, y1 = get_event_root_point(self, (r.x + r.w, r.y + r.h))
         return Rect(x0, y0, x1 - x0, y1 -y0)
 
     def on_layout_updated(self):
@@ -1647,15 +1659,15 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
         if self._window_aspect_ratio != aspect_ratio:
             window = self.get_kbd_window()
-            if window:
-                geom = Gdk.Geometry()
-                if aspect_ratio is None:
-                    window.set_geometry_hints(self, geom, 0)
-                else:
-                    geom.min_aspect = geom.max_aspect = aspect_ratio
-                    window.set_geometry_hints(self, geom, Gdk.WindowHints.ASPECT)
+            if window and aspect_ratio is not None:
+                # GtkWindow geometry hints were removed in GTK4. Seed the
+                # content allocation with the desired aspect; interactive
+                # aspect enforcement belongs in KbdWindow's size management.
+                height = max(1, self.get_allocated_height())
+                width = max(1, int(round(height * aspect_ratio)))
+                window.set_default_size(width, height)
 
-                self._window_aspect_ratio = aspect_ratio
+            self._window_aspect_ratio = aspect_ratio
 
     def refresh_pango_layouts(self):
         """
@@ -1715,7 +1727,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         root_rect = canvas_to_root_window_rect(self, r)
         popup.position_at(root_rect.x + root_rect.w * 0.5,
                          root_rect.y, 0.5, 1.0)
-        popup.show_all()
+        popup.present()
         return popup
 
     def show_snippets_dialog(self, snippet_id):
@@ -1747,7 +1759,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         #
         # GTK reads ``xdg_toplevel.set_app_id()`` from ``g_get_prgname()``
         # at toplevel realize time, so swapping the GLib program name
-        # just around ``dialog.show_all()`` is enough; we restore it
+        # just around ``dialog.present()`` is enough; we restore it
         # immediately afterwards so subsequent windows are unaffected.
         # (``Gdk.set_program_class()`` only updates the X11 WM_CLASS,
         # not Wayland app_id, so it cannot be used here.)
@@ -1766,15 +1778,13 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
         try:
             dialog = Gtk.Dialog(title=title,
-                               transient_for=self.get_toplevel(),
-                               flags=0)
+                                transient_for=self.get_root(),
+                                use_header_bar=False)
             # Make absolutely sure the compositor (X11 or Wayland)
             # treats this child as a focusable dialog and
             # not as an extension of the no-focus keyboard surface.
-            #   - DIALOG type hint -> X11 sets _NET_WM_WINDOW_TYPE so WMs
-            #     classify the window as Dialog (no-op on Wayland).
-            #   - set_accept_focus / set_focus_on_map -> override the
-            #     parent KbdWindow's set_accept_focus(False).
+            # transient_for is GTK4's dialog classification. Accept focus and
+            # show the dialog in the active tab as well.
             #
             # NOTE: We intentionally do NOT call ``dialog.set_modal(True)``
             # here. GTK's modal flag installs a process-wide grab that
@@ -1787,27 +1797,24 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
             # dialog is taken care of by the GLib.prgname swap above
             # (KDE Wayland) and by the keyboard-mode toggle in
             # OnboardGtk.on_focusable_gui_opening (layer-shell Wayland).
-            dialog.set_type_hint(Gdk.WindowTypeHint.DIALOG)
-            dialog.set_accept_focus(True)
-            dialog.set_focus_on_map(True)
+            dialog.set_focusable(True)
+            dialog.set_focus_on_click(True)
             # Translators: cancel button of the snippets dialog. It used to
             # be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
             dialog.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
             dialog.add_button(_("_Save snippet"), Gtk.ResponseType.OK)
 
-            # Don't hide dialog behind the keyboard in force-to-top mode.
-            if config.is_force_to_top():
-                dialog.set_position(Gtk.WindowPosition.CENTER)
-
+            # GTK4 positions dialogs relative to their transient parent.
             dialog.set_default_response(Gtk.ResponseType.OK)
 
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                          spacing=12, border_width=5)
-            dialog.get_content_area().add(box)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                          margin_top=5, margin_bottom=5,
+                          margin_start=5, margin_end=5)
+            dialog.get_content_area().append(box)
 
             if message:
                 msg_label = Gtk.Label(label=message, xalign=0.0)
-                box.add(msg_label)
+                box.append(msg_label)
 
             label_entry = Gtk.Entry(hexpand=True)
             text_entry  = Gtk.Entry(hexpand=True,
@@ -1827,7 +1834,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
             grid.attach(text_label, 0, 1, 1, 1)
             grid.attach(label_entry, 1, 0, 1, 1)
             grid.attach(text_entry, 1, 1, 1, 1)
-            box.add(grid)
+            box.append(grid)
 
             # Init entries, mainly the label for the case when text is empty.
             label, text = config.snippets.get(snippet_id, (None, None))
@@ -1843,10 +1850,10 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
             dialog.connect("response", self._on_snippet_dialog_response, \
                            snippet_id, label_entry, text_entry)
-            # show_all() triggers realize, which is when GTK sends
+            # present() triggers realization, which is when GTK sends
             # xdg_toplevel.set_app_id() to the Wayland compositor. The
             # swapped program class above takes effect for this call.
-            dialog.show_all()
+            dialog.present()
         finally:
             if saved_prgname is not None:
                 try:
@@ -1896,11 +1903,11 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         popup = self._symbol_search_popup
         if popup is None:
             popup = SymbolSearchPopup()
-            popup.set_transient_for(self.get_toplevel())
+            popup.set_transient_for(self.get_root())
             popup.realize()
 
             entry = Gtk.SearchEntry(hexpand=True, width_chars=35)
-            popup.add(entry)
+            popup.set_child(entry)
 
             self._symbol_search_popup = popup
 
@@ -1910,7 +1917,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         y -= h
         print(x, y, w, h)
 
-        popup.show_all()
+        popup.present()
 
         popup.set_default_size(w, h)
         popup.resize(w, h)
@@ -1945,40 +1952,61 @@ class KeyMenu:
     def is_showing(self):
         return not self._menu is None
 
+    def add_action(self, name, callback):
+        action = Gio.SimpleAction.new(name, None)
+        action.connect("activate", callback)
+        self._action_group.add_action(action)
+        return "{}.{}".format(self._action_group_name, name)
+
     def popup(self, key, button, closure = None):
+        self.popdown()
         self._closure = closure
         self._keyboard.on_focusable_gui_opening()
 
-        menu = self.create_menu(key, button)
+        self._action_group = Gio.SimpleActionGroup()
+        self._action_group_name = "onboard-key-menu-{}".format(id(self))
+        self._keyboard_widget.insert_action_group(self._action_group_name,
+                                                  self._action_group)
+        model = self.create_menu(key, button)
+        menu = Gtk.PopoverMenu.new_from_model(model)
         self._menu = menu
+        menu.set_parent(self._keyboard_widget)
+        menu.set_position(Gtk.PositionType.BOTTOM)
+        menu.set_has_arrow(False)
 
-        menu.connect("unmap", self._on_menu_unmap)
-        menu.show_all()
-        menu.popup(None, None, self._menu_positioning_func,
-                   key, button, Gtk.get_current_event_time())
+        r = key.get_canvas_border_rect()
+        rect = Gdk.Rectangle()
+        rect.x = int(r.x)
+        rect.y = int(r.y)
+        rect.width = max(1, int(r.w))
+        rect.height = max(1, int(r.h))
+        menu.set_pointing_to(rect)
+        menu.connect("closed", self._on_menu_closed)
+        menu.popup()
+
+    def popdown(self):
+        if self._menu:
+            self._menu.popdown()
 
     def create_menu(self, key, button):
-        """ Overload this in derived class """
+        """Return a Gio.Menu. Overload this in derived classes."""
         raise NotImplementedError()
 
-    def _on_menu_unmap(self, menu):
+    def _on_menu_closed(self, menu):
         Timer(0.5, self._keyboard.on_focusable_gui_closed)
         self._menu = None
+        self._keyboard_widget.insert_action_group(self._action_group_name, None)
+        GLib.idle_add(self._unparent_menu, menu)
         if self._closure:
-            self._closure()
+            closure = self._closure
+            self._closure = None
+            closure()
 
-    def _menu_positioning_func(self, *params):
-        # work around change in number of paramters in Wily with Gtk 3.16
-        if len(params) == 4:
-            menu, x, y, key = params  # new in Wily
-        else:
-            menu, key = params
+    @staticmethod
+    def _unparent_menu(menu):
+        menu.unparent()
+        return False
 
-        r = self._keyboard_widget.get_key_screen_rect(key)
-        menu_size  = (menu.get_allocated_width(),
-                      menu.get_allocated_width())
-        x, y = self.get_menu_position(r, menu_size)
-        return x, y, False
 
     def get_menu_position(self, rkey, menu_size):
         return rkey.left() + (rkey.w - menu_size[0]) * self._x_align, \
@@ -1991,74 +2019,57 @@ class LanguageMenu(KeyMenu):
     def create_menu(self, key, button):
         keyboard = self._keyboard
         languagedb = keyboard._languagedb
-
-        active_lang_id = keyboard.get_active_lang_id()
+        active_lang_id = keyboard.get_active_lang_id() or ""
         system_lang_id = config.get_system_default_lang_id()
 
-        lang_ids = set(languagedb.get_language_ids())
-        if system_lang_id in lang_ids:
-            lang_ids.remove(system_lang_id)
+        action = Gio.SimpleAction.new_stateful(
+            "language", GLib.VariantType.new("s"),
+            GLib.Variant.new_string(active_lang_id))
+        action.connect("activate", self._on_language_activated)
+        self._action_group.add_action(action)
+        detailed_action = "{}.language".format(self._action_group_name)
 
+        def append_language(menu, label, lang_id):
+            item = Gio.MenuItem.new(label, None)
+            item.set_action_and_target_value(
+                detailed_action, GLib.Variant.new_string(lang_id))
+            item.set_attribute_value("role", GLib.Variant.new_string("radio"))
+            menu.append_item(item)
+
+        lang_ids = set(languagedb.get_language_ids())
+        lang_ids.discard(system_lang_id)
         max_mru_languages = config.typing_assistance.max_recent_languages
-        all_mru_lang_ids = config.typing_assistance.recent_languages
-        mru_lang_ids    = [id for id in all_mru_lang_ids if id in lang_ids] \
-                          [:max_mru_languages]
-        other_lang_ids  = set(lang_ids).difference(mru_lang_ids)
+        mru_lang_ids = [lang_id
+                        for lang_id in config.typing_assistance.recent_languages
+                        if lang_id in lang_ids][:max_mru_languages]
+        other_lang_ids = lang_ids.difference(mru_lang_ids)
         other_langs = []
         for lang_id in other_lang_ids:
             name = languagedb.get_language_full_name(lang_id)
             if name:
                 other_langs.append((name, lang_id))
 
-        # language sub menu
-        lang_menu = Gtk.Menu()
-        for name, lang_id in sorted(other_langs):
-            item = Gtk.MenuItem.new_with_label(name)
-            item.connect("activate", self._on_other_language_activated, lang_id)
-            lang_menu.append(item)
-
-        # popup menu
-        menu = Gtk.Menu()
-
-        active_lang_id = keyboard.get_active_lang_id()
-        name = languagedb.get_language_full_name(system_lang_id)
-        item = Gtk.CheckMenuItem.new_with_mnemonic(name)
-        item.set_draw_as_radio(True)
-        item.set_active(not active_lang_id)
-        item.connect("activate", self._on_language_activated, "")
-        menu.append(item)
-
-        item = Gtk.SeparatorMenuItem.new()
-        menu.append(item)
-
+        menu = Gio.Menu()
+        recent_menu = Gio.Menu()
+        system_name = languagedb.get_language_full_name(system_lang_id)
+        append_language(recent_menu, system_name or _("System default"), "")
         for lang_id in mru_lang_ids:
             name = languagedb.get_language_full_name(lang_id)
             if name:
-                item = Gtk.CheckMenuItem.new_with_label(name)
-                item.set_draw_as_radio(True)
-                item.set_active(lang_id == active_lang_id)
-                item.connect("activate", self._on_language_activated, lang_id)
-                menu.append(item)
-
-        if mru_lang_ids:
-            item = Gtk.SeparatorMenuItem.new()
-            menu.append(item)
+                append_language(recent_menu, name, lang_id)
+        menu.append_section(None, recent_menu)
 
         if other_langs:
-            item = Gtk.MenuItem.new_with_mnemonic(_("Other _Languages"))
-            item.set_submenu(lang_menu)
-            menu.append(item)
-
+            other_menu = Gio.Menu()
+            for name, lang_id in sorted(other_langs):
+                append_language(other_menu, name, lang_id)
+            menu.append_submenu(_("Other _Languages"), other_menu)
         return menu
 
-    def _on_language_activated(self, menu, lang_id):
-        system_lang_id = config.get_system_default_lang_id()
-        if lang_id == system_lang_id:
-            lang_id = ""
-        self._set_active_lang_id(lang_id)
-
-    def _on_other_language_activated(self, menu, lang_id):
-        if lang_id:  # empty string = system default
+    def _on_language_activated(self, action, parameter):
+        lang_id = parameter.get_string()
+        action.set_state(parameter)
+        if lang_id:
             self._set_mru_lang_id(lang_id)
         self._set_active_lang_id(lang_id)
 
@@ -2083,19 +2094,15 @@ class SuggestionMenu(KeyMenu):
         self._x_align = 0.5
 
     def create_menu(self, key, button):
-
         self._choice_index = key.code
-
-        # popup menu
-        menu = Gtk.Menu()
-
-        item = Gtk.MenuItem.new_with_mnemonic(_("_Remove suggestion…"))
-        item.connect("activate", self._on_remove_suggestion, key)
-        menu.append(item)
-
+        self._key = key
+        menu = Gio.Menu()
+        menu.append(_("_Remove suggestion…"),
+                    self.add_action("remove", self._on_remove_suggestion))
         return menu
 
-    def _on_remove_suggestion(self, menu_item, key):
+    def _on_remove_suggestion(self, action, parameter):
+        key = self._key
         keyboard = self._keyboard
         wordlist = key.get_parent()
         suggestion, history = \
@@ -2141,9 +2148,7 @@ class RemoveSuggestionConfirmationDialog(Gtk.MessageDialog):
         if parent:
             self.set_transient_for(parent)
 
-        # Don't hide dialog behind the keyboard in force-to-top mode.
-        if config.is_force_to_top():
-            self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_modal(True)
 
         markup = "<big>" + _("Remove word suggestion") + "</big>"
         markup = escape_markup(markup, preserve_tags=True)
@@ -2152,12 +2157,13 @@ class RemoveSuggestionConfirmationDialog(Gtk.MessageDialog):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
         label = self._get_remove_context_length_2_label(suggestion, history)
-        self._radio2 = Gtk.RadioButton.new_with_label(None, label)
-        box.add(self._radio2)
+        self._radio2 = Gtk.CheckButton(label=label)
+        box.append(self._radio2)
 
-        self._radio1 = Gtk.RadioButton.new_with_label_from_widget(self._radio2,
-                       _format("Remove '{}' everywhere.", suggestion))
-        box.add(self._radio1)
+        self._radio1 = Gtk.CheckButton(
+            label=_format("Remove '{}' everywhere.", suggestion))
+        self._radio1.set_group(self._radio2)
+        box.append(self._radio1)
 
         if not history:
             # This should rarly happen, if ever. Edited text usually
@@ -2168,10 +2174,10 @@ class RemoveSuggestionConfirmationDialog(Gtk.MessageDialog):
 
         label = Gtk.Label(label=_("This will only affect learned suggestions."),
                                    xalign=0.0)
-        box.add(label)
+        box.append(label)
 
-        self.get_message_area().add(box)
-        self.show_all()
+        self.get_message_area().append(box)
+        self.present()
 
     @staticmethod
     def _get_remove_context_length_2_label(suggestion, history):
@@ -2225,104 +2231,20 @@ class RemoveSuggestionConfirmationDialog(Gtk.MessageDialog):
         if keyboard:
             keyboard.on_focusable_gui_opening()
 
-        response = Gtk.Dialog.run(self)
+        response = _run_dialog(self)
+
+        # Read the check buttons before destroying the dialog.
+        remove_context = 0
+        if response == Gtk.ResponseType.OK:
+            if self._radio2.get_active():
+                remove_context = 2
+            elif self._radio1.get_active():
+                remove_context = 1
+
         self.destroy()
 
         if keyboard:
             keyboard.on_focusable_gui_closed()
 
         # return length of the remove context
-        if response == Gtk.ResponseType.OK:
-            if self._radio2.get_active():
-                return 2
-            if self._radio1.get_active():
-                return 1
-        return 0
-
-
-    class AuxcharSelection:
-        """ Select emoji or other special characters """
-
-        def __init__(self, keyboard, parent):
-            self._keyboard = keyboard
-            self._parent = parent
-
-        def show(self):
-
-            # turn off AT-SPI listeners to prevent D-BUS deadlocks (Quantal).
-            self._keyboard.on_focusable_gui_opening()
-
-            dialog = Gtk.Dialog(title=title,
-                            transient_for=self._parent.get_toplevel(),
-                            flags=0)
-            dialog.add_button(_("_Close"), Gtk.ResponseType.OK)
-
-            # Don't hide dialog behind the keyboard in force-to-top mode.
-            if config.is_force_to_top():
-                dialog.set_position(Gtk.WindowPosition.CENTER)
-
-            dialog.set_default_response(Gtk.ResponseType.OK)
-
-            # outer vertical box
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                          spacing=12, border_width=5)
-
-            # search entry
-            search_entry = Gtk.SearchEntry()
-            box.add(search_entry)
-
-            # glyph tree
-            self._glyph_tree_view = Gtl.TreeView()
-            init_glyph_tree_view()
-            box.add(self._glyph_tree_view)
-
-            dialog.get_content_area().add(box)
-
-            dialog.connect("response", self._on_dialog_response)
-            dialog.show_all()
-
-        def _on_dialog_response(self, dialog, response, snippet_id, \
-                                        label_entry, text_entry):
-            dialog.destroy()
-
-            # Reenable AT-SPI keystroke listeners.
-            # Delay this until the dialog is really gone.
-            GLib.idle_add(self._keyboard.on_focusable_gui_closed)
-
-        def init_glyph_tree_view(self):
-            (
-                self.GLYPH_COL_GLYPH,
-                self.GLYPH_COL_DESCRIPTION
-            ) = range(2)
-
-            self._glyph_model = Gtk.TreeStore(str, int)
-            self._glyph_tree_view.set_model(self._glyph_model)
-            #model.clear()
-
-            self._add_layout_section(model, system, _("Core layouts"))
-            self._add_layout_section(model, contributed, _("Contributions"))
-            self._add_layout_section(model, user, _("My layouts"))
-
-            self.layout_view.expand_all()
-            self.update_layout_view_selection()
-
-        def update_layout_view_selection(self):
-            self.select_tree_view_row(self.layout_view, self.LAYOUT_COL_FILENAME,
-                                    config.layout_filename)
-
-        def _add_layout_section(self, model, lis, section_name):
-            if lis:
-                parent_iter = model.append(None)
-                model.set(parent_iter,
-                        self.LAYOUT_COL_NAME, "<b>{}</b>" \
-                        .format(escape_markup(section_name)))
-                for li in lis:
-                    child_iter = model.append(parent_iter)
-                    model.set(child_iter,
-                            self.LAYOUT_COL_NAME, li.id_string,
-                            self.LAYOUT_COL_SUMMARY, li.summary,
-                            self.LAYOUT_COL_FILENAME, li.filename,
-                            self.LAYOUT_COL_HAS_ABOUT_INFO, li.has_about_info,
-                            self.LAYOUT_COL_IS_ROW_SENSITIVE, bool(li.filename))
-
-
+        return remove_context

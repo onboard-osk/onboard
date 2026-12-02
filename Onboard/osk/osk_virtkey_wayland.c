@@ -27,7 +27,7 @@
 #include <gdk/gdk.h>
 
 #ifdef GDK_WINDOWING_WAYLAND
-#include <gdk/gdkwayland.h>
+#include <gdk/wayland/gdkwayland.h>
 #include <gdk/gdkkeysyms.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -56,43 +56,10 @@ struct VirtkeyWayland {
     bool has_pending_group;
 };
 
-struct _GdkWaylandKeymap
+static GdkDisplay*
+get_gdk_display (void)
 {
-  GObject     parent_instance;
-  GdkDisplay *display;
-
-  struct xkb_keymap *xkb_keymap;
-  struct xkb_state *xkb_state;
-
-  PangoDirection *direction;
-  gboolean bidi;
-};
-
-static GdkKeymap*
-get_gdk_keymap (VirtkeyBase *base)
-{
-//    return gdk_keymap_get_default();
-GdkDisplay *display = gdk_display_get_default ();
-return gdk_keymap_get_for_display(display);
-}
-
-static struct xkb_keymap*
-get_gdk_xkb_keymap (VirtkeyBase *base)
-{
-    GdkKeymap* gdk_keymap = get_gdk_keymap(base);
-    struct xkb_keymap* xkb_keymap =
-        ((struct _GdkWaylandKeymap*)gdk_keymap)->xkb_keymap;
-    return xkb_keymap;
-}
-
-static struct xkb_state*
-get_gdk_xkb_state (VirtkeyBase *base)
-{
-    GdkKeymap* gdk_keymap = get_gdk_keymap(base);
-    //struct xkb_state* state = GDK_WAYLAND_KEYMAP (keymap)->xkb_state;
-    struct xkb_state* xkb_state =
-        ((struct _GdkWaylandKeymap*)gdk_keymap)->xkb_state;
-    return xkb_state;
+    return gdk_display_get_default ();
 }
 
 static struct xkb_keymap*
@@ -116,7 +83,7 @@ virtkey_wayland_get_current_group (VirtkeyBase *base)
     // (Xenial). Use our own xkp_keymap instead.
     struct xkb_keymap* xkb_keymap = get_xkb_keymap(base);
     struct xkb_state* xkb_state = get_xkb_state(base);
-    if (xkb_state)
+    if (xkb_state && xkb_keymap)
     {
         unsigned int i;
         for (i = 0; i < xkb_keymap_num_layouts (xkb_keymap); i++)
@@ -161,13 +128,13 @@ virtkey_wayland_get_keycode_from_keysym (VirtkeyBase* base, int target_keysym,
      * left to a future extension. */
     static const GdkModifierType trial_masks[] = {
         0,
-        GDK_SHIFT_MASK,
-        GDK_MOD5_MASK,                       /* AltGr */
-        GDK_SHIFT_MASK | GDK_MOD5_MASK,      /* shift + AltGr */
+        (GdkModifierType) (1u << 0),
+        (GdkModifierType) (1u << 7),         /* AltGr */
+        (GdkModifierType) ((1u << 0) | (1u << 7)),
     };
     int keycode = 0;
     unsigned int mod_mask = 0;
-    GdkKeymap* gdk_keymap = get_gdk_keymap(base);
+    GdkDisplay* gdk_display = get_gdk_display();
     GdkKeymapKey* keys;
     gint n_keys;
 
@@ -176,8 +143,9 @@ virtkey_wayland_get_keycode_from_keysym (VirtkeyBase* base, int target_keysym,
     g_debug("virtkey_wayland_get_keycode_from_keysym: keysym %d, group %d\n",
             target_keysym, group);
 
-    if (!gdk_keymap_get_entries_for_keyval(gdk_keymap, target_keysym,
-                                           &keys, &n_keys))
+    if (!gdk_display ||
+        !gdk_display_map_keyval(gdk_display, target_keysym,
+                                &keys, &n_keys))
         return 0;
 
     {
@@ -208,8 +176,8 @@ virtkey_wayland_get_keycode_from_keysym (VirtkeyBase* base, int target_keysym,
 
                 if (key->group != group)
                     continue;
-                if (!gdk_keymap_translate_keyboard_state(
-                            gdk_keymap, key->keycode, trial_masks[m], group,
+                if (!gdk_display_translate_key(
+                            gdk_display, key->keycode, trial_masks[m], group,
                             &produced_keysym, &effective_group, &level,
                             &consumed))
                     continue;
@@ -269,8 +237,8 @@ virtkey_wayland_get_keycode_from_keysym (VirtkeyBase* base, int target_keysym,
 
                     if (key->group != wrap_group)
                         continue;
-                    if (!gdk_keymap_translate_keyboard_state(
-                                gdk_keymap, key->keycode, trial_masks[m],
+                    if (!gdk_display_translate_key(
+                                gdk_display, key->keycode, trial_masks[m],
                                 wrap_group, &produced_keysym,
                                 &effective_group, &level, &consumed))
                         continue;
@@ -302,15 +270,18 @@ static int
 virtkey_wayland_get_keysym_from_keycode(VirtkeyBase* base,
                                   int keycode, int modmask, int group)
 {
-    GdkKeymap* gdk_keymap = get_gdk_keymap(base);
+    GdkDisplay* gdk_display = get_gdk_display();
     guint keysym = 0;
     gint effective_group;
     gint level;
     GdkModifierType consumed_modifiers;
 
-    gdk_keymap_translate_keyboard_state(gdk_keymap, keycode, modmask, group,
-                                        &keysym, &effective_group, &level,
-                                        &consumed_modifiers);
+    if (!gdk_display ||
+        !gdk_display_translate_key(gdk_display, keycode,
+                                   (GdkModifierType) modmask, group,
+                                   &keysym, &effective_group, &level,
+                                   &consumed_modifiers))
+        return 0;
     //g_debug("virtkey_wayland_get_keysym_from_keycode: keycode %d, modmask %d, group %d, keysym %d\n", keycode, modmask, group, keysym);
 
     return keysym;
@@ -437,11 +408,11 @@ virtkey_wayland_set_group (VirtkeyBase* base, int group, bool lock)
  */
 struct wayland_mod_map { unsigned int x11_bit; int evdev_keycode; };
 static const struct wayland_mod_map WAYLAND_MOD_MAP[] = {
-    { GDK_SHIFT_MASK,   KEY_LEFTSHIFT },  /* 0x01 -> 42  */
-    { GDK_CONTROL_MASK, KEY_LEFTCTRL  },  /* 0x04 -> 29  */
-    { GDK_MOD1_MASK,    KEY_LEFTALT   },  /* 0x08 -> 56  */
-    { GDK_MOD4_MASK,    KEY_LEFTMETA  },  /* 0x40 -> 125 */
-    { GDK_MOD5_MASK,    KEY_RIGHTALT  },  /* 0x80 -> 100 (AltGr) */
+    { 1u << 0, KEY_LEFTSHIFT },  /* Shift */
+    { 1u << 2, KEY_LEFTCTRL  },  /* Control */
+    { 1u << 3, KEY_LEFTALT   },  /* Alt */
+    { 1u << 6, KEY_LEFTMETA  },  /* Super */
+    { 1u << 7, KEY_RIGHTALT  },  /* AltGr */
 };
 
 void
@@ -583,19 +554,10 @@ keyboard_handle_modifiers(void *data, struct wl_keyboard *keyboard,
     g_debug("keyboard_handle_modifiers: depressed %d, latched %d, locked %d, group %d\n",
             mods_depressed, mods_latched, mods_locked, group);
 
+    if (!this->xkb_state || !this->xkb_keymap)
+        return;
+
     xkb_state_update_mask (this->xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
-    {
-        VirtkeyBase* base = data;
-        struct xkb_keymap* xkb_keymap = get_gdk_xkb_keymap(base);
-        struct xkb_state* xkb_state = get_gdk_xkb_state(base);
-        unsigned int i;
-        for (i = 0; i < xkb_keymap_num_layouts (xkb_keymap); i++)
-        {
-            g_debug("   gdk layout index %d, active %d, name %s\n", i,
-                xkb_state_layout_index_is_active (xkb_state, i, XKB_STATE_LAYOUT_EFFECTIVE),
-                xkb_keymap_layout_get_name(xkb_keymap, i) );
-        }
-    }
     {
         VirtkeyBase* base = data;
         struct xkb_keymap* xkb_keymap = get_xkb_keymap(base);
@@ -644,12 +606,14 @@ seat_handle_capabilities(void *data, struct wl_seat *seat,
     if (caps & WL_SEAT_CAPABILITY_KEYBOARD)
     {
         g_debug("Display has a keyboard\n");
-        this->wl_keyboard = wl_seat_get_keyboard(seat);
-        wl_keyboard_set_user_data(this->wl_keyboard, this);
-        wl_keyboard_add_listener(this->wl_keyboard, &keyboard_listener, this);
+        if (!this->wl_keyboard)
+        {
+            this->wl_keyboard = wl_seat_get_keyboard(seat);
+            wl_keyboard_set_user_data(this->wl_keyboard, this);
+            wl_keyboard_add_listener(this->wl_keyboard, &keyboard_listener, this);
+        }
     }
-    else
-    if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD))
+    else if (this->wl_keyboard)
     {
         wl_keyboard_destroy(this->wl_keyboard);
         this->wl_keyboard = NULL;
@@ -719,29 +683,23 @@ virtkey_wayland_init (VirtkeyBase *base)
 
     this->wl_display = gdk_wayland_display_get_wl_display (display);
     if (this->wl_display == NULL) {
-        PyErr_SetString (OSK_EXCEPTION, "wl_display_connect failed.");
+        PyErr_SetString (OSK_EXCEPTION, "GDK has no Wayland display connection.");
         return -1;
     }
 
+    /* GDK owns and dispatches this connection. Registering our own seat
+     * proxies lets GTK's Wayland event loop deliver their callbacks without
+     * dispatching the connection here and consuming events from GDK. */
     this->wlregistry = wl_display_get_registry(this->wl_display);
-    wl_registry_add_listener(this->wlregistry, &registry_listener, this);
-    /* First pass: process the registry globals event so we learn about
-     * wl_seat and bind it. */
-    wl_display_dispatch(this->wl_display);
-    /* Second pass: roundtrip so the server delivers wl_seat.capabilities,
-     * which fires seat_handle_capabilities() and binds wl_keyboard. */
-    wl_display_roundtrip(this->wl_display);
-    /* Third pass: roundtrip again so the just-bound wl_keyboard delivers
-     * its keymap event -- creating this->xkb_state -- before init()
-     * returns. Without this, the first reload_layout() runs against a
-     * NULL xkb_state and any vk.lock_group() issued before Gtk.main()
-     * (e.g. KdeLayoutWatcher's synchronous initial-attach sync) hits
-     * the deferred-group path in virtkey_wayland_set_group(). The
-     * deferred path is still the durable safety net for compositors
-     * that schedule keymap on a later event-loop turn -- this extra
-     * roundtrip just gives us a head start on the common case. */
-    wl_display_roundtrip(this->wl_display);
+    if (!this->wlregistry ||
+        wl_registry_add_listener(this->wlregistry, &registry_listener, this) < 0)
+    {
+        PyErr_SetString (OSK_EXCEPTION, "Failed to subscribe to Wayland seats.");
+        return -1;
+    }
 
+    /* The compositor keymap arrives through GTK's event loop. Group changes
+     * requested before then are retained by virtkey_wayland_set_group(). */
     return 0;
 }
 
@@ -755,11 +713,16 @@ static void
 virtkey_wayland_destruct (VirtkeyBase *base)
 {
     VirtkeyWayland* this = (VirtkeyWayland*) base;
-    if (this->wl_display)
-    {
-        wl_display_disconnect(this->wl_display);
-        this->wl_display = NULL;
-    }
+    if (this->wl_keyboard)
+        wl_keyboard_destroy (this->wl_keyboard);
+    if (this->wlseat)
+        wl_seat_destroy (this->wlseat);
+    if (this->wlregistry)
+        wl_registry_destroy (this->wlregistry);
+    this->wl_keyboard = NULL;
+    this->wlseat = NULL;
+    this->wlregistry = NULL;
+    this->wl_display = NULL;
 }
 
 VirtkeyBase*

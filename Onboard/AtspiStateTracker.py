@@ -28,6 +28,7 @@ _logger = logging.getLogger(__name__)
 
 from Onboard.Version   import require_gi_versions
 require_gi_versions()
+from gi.repository import GLib
 try:
     from gi.repository import Atspi
 except ImportError as e:
@@ -39,6 +40,139 @@ from Onboard.Timer     import Timer
 # Config Singleton
 from Onboard.Config import Config
 config = Config()
+
+
+### AT-SPI bus probing ###
+# libatspi raises g_error() when the accessibility bus can't be reached,
+# which aborts the process with SIGTRAP. Probe the bus first and skip
+# AT-SPI entirely instead of letting the library kill us.
+
+_atspi_bus_state = None
+_atspi_bus_state_time = 0.0
+
+# A failed probe is retried periodically so Onboard recovers when the
+# accessibility bus is started after it (e.g. logging in to a session).
+_ATSPI_BUS_RETRY_INTERVAL = 30.0
+
+
+def atspi_bus_available():
+    """
+    True if an AT-SPI accessibility bus can actually be reached.
+
+    A successful result is cached for the whole process. A failed result
+    is cached for _ATSPI_BUS_RETRY_INTERVAL only, so a later probe can
+    recover once at-spi-bus-launcher is running.
+    """
+    global _atspi_bus_state, _atspi_bus_state_time
+
+    if _atspi_bus_state:
+        return True
+
+    now = time.time()
+    if _atspi_bus_state is False and \
+       now - _atspi_bus_state_time < _ATSPI_BUS_RETRY_INTERVAL:
+        return False
+
+    _atspi_bus_state = _probe_atspi_bus()
+    _atspi_bus_state_time = now
+    if not _atspi_bus_state:
+        _logger.warning(
+            "AT-SPI accessibility bus unreachable; auto-show, word "
+            "suggestions and AT-SPI based typing are disabled. "
+            "Start at-spi-bus-launcher or log in to a desktop session "
+            "to enable them.")
+    else:
+        _logger.info("AT-SPI accessibility bus is available")
+    return _atspi_bus_state
+
+
+def _probe_atspi_bus():
+    address = os.environ.get("AT_SPI_BUS_ADDRESS")
+    if not address:
+        address = _query_a11y_bus_address()
+    if not address:
+        return False
+    return _dbus_address_reachable(address)
+
+
+def _query_a11y_bus_address():
+    """ Ask the session bus where the AT-SPI bus lives. """
+    try:
+        from gi.repository import Gio
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        if bus is None:
+            return None
+        reply = bus.call_sync("org.a11y.Bus",
+                              "/org/a11y/bus",
+                              "org.a11y.Bus",
+                              "GetAddress",
+                              None,
+                              GLib.VariantType.new("(s)"),
+                              Gio.DBusCallFlags.NONE,
+                              1000,
+                              None)
+        return reply.unpack()[0] or None
+    except Exception as ex:
+        _logger.debug("AT-SPI bus not registered on the session bus: %s", ex)
+        return None
+
+
+def _dbus_address_reachable(address):
+    """ Best-effort connectivity check for a D-Bus address string. """
+    import socket
+    from urllib.parse import unquote
+
+    for entry in address.split(";"):
+        entry = entry.strip()
+        if not entry:
+            continue
+
+        transport, _sep, params = entry.partition(":")
+        values = {}
+        for item in params.split(","):
+            key, _eq, value = item.partition("=")
+            if key and value:
+                values[key] = unquote(value)
+
+        try:
+            if transport == "unix" and "path" in values:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(0.5)
+                try:
+                    sock.connect(values["path"])
+                finally:
+                    sock.close()
+                return True
+            if transport == "unix" and "abstract" in values:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(0.5)
+                try:
+                    sock.connect("\0" + values["abstract"])
+                finally:
+                    sock.close()
+                return True
+            if transport == "unix" and values.get("runtime") == "yes":
+                # D-Bus "unix:runtime=yes" means $XDG_RUNTIME_DIR/bus.
+                runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or \
+                              "/run/user/{}".format(os.getuid())
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(0.5)
+                try:
+                    sock.connect(os.path.join(runtime_dir, "bus"))
+                finally:
+                    sock.close()
+                return True
+            if transport == "tcp" and \
+               "host" in values and "port" in values:
+                sock = socket.create_connection(
+                    (values["host"], int(values["port"])), timeout=0.5)
+                sock.close()
+                return True
+            _logger.debug("Unsupported AT-SPI bus transport: %s", entry)
+        except (OSError, ValueError):
+            continue
+
+    return False
 
 
 class CachedAccessible:
@@ -628,6 +762,7 @@ class AtspiStateTracker(EventSource):
     _last_active_accessible = None
 
     _poll_unity_timer = Timer()
+    _bus_retry_timer = Timer()
 
     def __new__(cls, *args, **kwargs):
         """
@@ -653,6 +788,7 @@ class AtspiStateTracker(EventSource):
         self._frozen = False
 
     def cleanup(self):
+        self._bus_retry_timer.stop()
         EventSource.cleanup(self)
         self._register_atspi_listeners(False)
 
@@ -671,6 +807,14 @@ class AtspiStateTracker(EventSource):
             _logger.info("all listeners disconnected")
 
     def _update_listeners(self):
+        if not atspi_bus_available():
+            # Retry periodically so a later at-spi-bus-launcher start is
+            # picked up without restarting Onboard. Only worth retrying
+            # while somebody actually listens for events.
+            if self.has_listeners(self._event_names):
+                self._schedule_bus_retry()
+            return
+
         register = self.has_listeners(self._focus_event_names)
         self._register_atspi_focus_listeners(register)
 
@@ -680,13 +824,26 @@ class AtspiStateTracker(EventSource):
         register = self.has_listeners(self._key_stroke_event_names)
         self._register_atspi_keystroke_listeners(register)
 
+    def _schedule_bus_retry(self):
+        if not self._bus_retry_timer.is_running():
+            self._bus_retry_timer.start(_ATSPI_BUS_RETRY_INTERVAL,
+                                        self._on_bus_retry)
+
+    def _on_bus_retry(self):
+        if atspi_bus_available():
+            _logger.info("AT-SPI bus became available; registering "
+                         "listeners")
+            self._update_listeners()
+            return False
+        return True
+
     def _register_atspi_listeners(self, register):
         self._register_atspi_focus_listeners(register)
         self._register_atspi_text_listeners(register)
         self._register_atspi_keystroke_listeners(register)
 
     def _register_atspi_focus_listeners(self, register):
-        if "Atspi" not in globals():
+        if "Atspi" not in globals() or not atspi_bus_available():
             return
 
         if self._focus_listeners_registered != register:
@@ -718,7 +875,7 @@ class AtspiStateTracker(EventSource):
             self._focus_listeners_registered = register
 
     def _register_atspi_text_listeners(self, register):
-        if "Atspi" not in globals():
+        if "Atspi" not in globals() or not atspi_bus_available():
             return
 
         if self._text_listeners_registered != register:
@@ -739,7 +896,7 @@ class AtspiStateTracker(EventSource):
         self._text_listeners_registered = register
 
     def _register_atspi_keystroke_listeners(self, register):
-        if "Atspi" not in globals():
+        if "Atspi" not in globals() or not atspi_bus_available():
             return
 
         if self._keystroke_listeners_registered != register:
@@ -796,7 +953,11 @@ class AtspiStateTracker(EventSource):
         Stop listening to AT-SPI event.
         """
         listener = getattr(self, attribute)
-        listener.deregister(event)
+        try:
+            listener.deregister(event)
+        except GLib.Error as ex:
+            _logger.debug("Failed to deregister AT-SPI listener %s: %s",
+                          event, ex)
 
     def freeze(self):
         """

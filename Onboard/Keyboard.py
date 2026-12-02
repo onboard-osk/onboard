@@ -281,20 +281,28 @@ class KeySynthAtspi(KeySynthVirtkey):
     def __init__(self, keyboard, vk):
         super(KeySynthAtspi, self).__init__(keyboard, vk)
 
-    def press_keycode(self, keycode):
+    def _atspi_ready(self):
         if "Atspi" not in globals():
-            return
+            return False
+        # libatspi aborts the process when the accessibility bus is
+        # unreachable; fall back to virtkey instead.
+        from Onboard.AtspiStateTracker import atspi_bus_available
+        return atspi_bus_available()
+
+    def press_keycode(self, keycode):
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).press_keycode(keycode)
         self._delay_keypress()
         Atspi.generate_keyboard_event(keycode, "", Atspi.KeySynthType.PRESS)
 
     def release_keycode(self, keycode):
-        if "Atspi" not in globals():
-            return
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).release_keycode(keycode)
         Atspi.generate_keyboard_event(keycode, "", Atspi.KeySynthType.RELEASE)
 
     def press_key_string(self, string):
-        if "Atspi" not in globals():
-            return
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).press_key_string(string)
         Atspi.generate_keyboard_event(0, string, Atspi.KeySynthType.STRING)
 
 
@@ -1118,7 +1126,8 @@ class Keyboard(WordSuggestions):
                 self._active_layer_ids[parent_layer_id] = layer_id
 
     def is_first_layer_active(self, parent_layer_id=None):
-        return self.is_first_layer_id(self._active_layer_ids, parent_layer_id)
+        return self.is_first_layer_id(self.get_active_layer_id(parent_layer_id),
+                                      parent_layer_id)
 
     def _init_active_layers(self):
         """
@@ -1889,7 +1898,7 @@ class Keyboard(WordSuggestions):
         """
         Activate the first layer if key allows it.
         """
-        if not self.is_first_layer_active() != 0 and \
+        if not self.is_first_layer_active() and \
            not self._layer_locked:
 
             unlatch = key.can_unlatch_layer()
@@ -1911,10 +1920,11 @@ class Keyboard(WordSuggestions):
         Synchronize our keys with externally activated modifiers,
         e.g. by physical keyboards or tools like xte.
         """
-        keymap = Gdk.Keymap.get_default()
-        if keymap:
-            mod_mask = keymap.get_modifier_state()
-            self.set_modifiers(mod_mask)
+        display = Gdk.Display.get_default()
+        seat = display.get_default_seat() if display is not None else None
+        device = seat.get_keyboard() if seat is not None else None
+        if device is not None:
+            self.set_modifiers(device.get_modifier_state())
 
     def set_modifiers(self, mod_mask):
         """
@@ -2208,7 +2218,7 @@ class Keyboard(WordSuggestions):
 
             # Unity-greeter gets return stuck on login again in Zesty.
             # -> sent key-down/key-up on release
-            if config.launched_by == config.LAUNCHER_UNITY_GREETER:
+            if config.launched_by == config.LAUNCHER_ARCTICA_GREETER:
                 action = KeyCommon.DELAYED_STROKE_ACTION
 
         return action
