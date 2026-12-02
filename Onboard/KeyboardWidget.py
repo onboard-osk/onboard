@@ -1062,6 +1062,15 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
 
     def on_input_sequence_begin(self, sequence):
         """ Button press/touch begin """
+        # DDE/KWin activates the keyboard on click even though its
+        # WM_HINTS say input=False. Hand the X input focus back to the
+        # application the user was typing in before we synthesize keys.
+        window = self.get_kbd_window()
+        if window is not None:
+            restore = getattr(window, "restore_input_focus", None)
+            if restore is not None:
+                restore()
+
         self.keyboard.on_activity_detected()
 
         self.stop_click_polling()

@@ -1163,6 +1163,32 @@ osk_util_set_window_state (PyObject *self, PyObject *args,
 }
 
 static PyObject *
+osk_util_set_input_focus (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "k:set_input_focus", &xid))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "setting input focus requires X11");
+        return NULL;
+    }
+    osk_x_error_trap_push (&trap, display);
+    XSetInputFocus (display, (Window) xid, RevertToPointerRoot, CurrentTime);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to set X11 input focus");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 osk_util_set_above (PyObject *self, PyObject *args)
 {
     return osk_util_set_window_state (self, args, "set_above",
@@ -1318,6 +1344,9 @@ static PyMethodDef osk_util_methods[] = {
         METH_VARARGS, NULL },
     { "set_accept_focus",
        osk_util_set_accept_focus,
+        METH_VARARGS, NULL },
+    { "set_input_focus",
+       osk_util_set_input_focus,
         METH_VARARGS, NULL },
     { "raise_window",
        osk_util_raise_window,

@@ -94,6 +94,10 @@ class KbdWindowBase:
         self._window_hints_initialized = False
         self._type_hint = None
         self._transparency_css_provider = None
+        # Last focused window that is not this keyboard; used to give the
+        # caret back after DDE/KWin focuses us on a click (it ignores
+        # WM_HINTS input=False for click-to-focus).
+        self._last_other_active_window = None
 
         self._known_window_rects = []
         self._written_window_rects = {}
@@ -453,6 +457,7 @@ class KbdWindowBase:
         self._connect(surface, "notify::state", self._on_toplevel_state_notify)
         self._connect(surface, "layout", self._on_surface_layout)
         self._connect(surface, "notify::mapped", self._on_mapped_notify)
+        self._connect(self, "map", self._on_map_apply_hints)
         self._connect(surface, "enter-monitor", self._on_surface_monitor_changed)
         self._connect(surface, "leave-monitor", self._on_surface_monitor_changed)
 
@@ -462,6 +467,7 @@ class KbdWindowBase:
             pass
         else:
             self._apply_window_hints()
+            self._track_active_window()
             set_unity_property(self)
 
         if not config.xid_mode:
@@ -494,6 +500,12 @@ class KbdWindowBase:
                               config.quirks.get_window_type_hint(self))
         self._type_hint = config.quirks.get_window_type_hint(self)
         self._set_native_hint("set_accept_focus", False)
+        # GTK4 has no focus-on-map API and always writes WM_HINTS
+        # input=True while mapping, so a WM would otherwise focus the
+        # keyboard and steal the caret from the user's text field. A zero
+        # _NET_WM_USER_TIME marks the map as "not user initiated", which
+        # Mutter/KWin honour by keeping the current focus.
+        self._set_native_hint("set_x_property", "_NET_WM_USER_TIME", 0)
         self._set_native_hint("set_above", True)
         self._window_hints_initialized = True
 
@@ -668,6 +680,12 @@ class KbdWindowBase:
 
     def _on_mapped_notify(self, widget, pspec=None):
         mapped = self.get_mapped()
+        if mapped:
+            # GTK writes its own WM_HINTS while mapping; re-apply the
+            # accept-focus/user-time hints afterwards so the WM keeps the
+            # caret in the user's application and clicks don't focus the
+            # keyboard.
+            self._apply_window_hints()
         if not mapped:
             self._visible = False
         else:
@@ -860,7 +878,8 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         self.connect("close-request", self._on_delete_event)
 
         self._osk_util.connect_root_property_notify(["_NET_WORKAREA",
-                                                     "_NET_CURRENT_DESKTOP"],
+                                                     "_NET_CURRENT_DESKTOP",
+                                                     "_NET_ACTIVE_WINDOW"],
                                                 self._on_root_property_notify)
 
         once = CallOnce(100).enqueue  # call at most once per 100ms
@@ -926,6 +945,44 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             #          configure event, so the transitioning code moves the
             #          window and it is brought to the current desktop anyway.
             self._desktop_switch_count += 1
+
+        elif property == "_NET_ACTIVE_WINDOW":
+            self._track_active_window()
+
+    def _track_active_window(self):
+        """Remember the last focused window that isn't the keyboard."""
+        if config.xid_mode:
+            return
+        try:
+            active = self._osk_util.get_active_window()
+            xid = self._get_native_xid()
+            if active and xid and int(active) != int(xid):
+                self._last_other_active_window = int(active)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+
+    def restore_input_focus(self):
+        """
+        Give the X input focus back to the application the user was typing
+        in. DDE/KWin activates the keyboard on click even with WM_HINTS
+        input=False, which would otherwise deliver XTest keys to Onboard.
+        """
+        if config.xid_mode:
+            return
+        previous = self._last_other_active_window
+        if not previous:
+            return
+        try:
+            xid = self._get_native_xid()
+            active = self._osk_util.get_active_window()
+            if xid and active and int(active) == int(xid):
+                self._osk_util.set_input_focus(previous)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+
+    def _on_map_apply_hints(self, *args):
+        """Re-apply WM hints after GTK has written its own during mapping."""
+        self._apply_window_hints()
 
     def _on_map_event(self, user_data):
         # GTK4 rewrites WM_HINTS while mapping the surface, which would
