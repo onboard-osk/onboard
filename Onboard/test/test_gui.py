@@ -511,13 +511,15 @@ class _TestGUIBase(unittest.TestCase):
 
     @staticmethod
     def _write_file(fn, lines):
-        with open(fn, mode="w", encoding="UTF-8") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w", encoding="UTF-8") as f:
             for l in lines:
                 f.write(l)
 
     @staticmethod
     def _touch(fn, size):
-        with open(fn, mode="w") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w") as f:
             if size:
                 f.write("*" * size)
 

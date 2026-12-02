@@ -67,7 +67,8 @@ class TestColorScheme(unittest.TestCase):
         dialog = ThemeDialog.__new__(ThemeDialog)
         dialog.theme = type("Theme", (), {"basename": "Test"})()
         existing = ColorScheme.build_user_filename("Test-custom")
-        with open(existing, "w"):
+        import pathlib
+        with pathlib.Path(existing).open("w"):
             pass
 
         self.assertEqual("Test-custom-2",

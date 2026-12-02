@@ -240,8 +240,9 @@ def _write_if_changed(dst_path, new_bytes):
                 return
     except OSError:
         pass  # missing or unreadable -> rewrite
+    import pathlib
     tmp = dst_path + ".onboard.tmp"
-    with open(tmp, "wb") as f:
+    with pathlib.Path(tmp).open("wb") as f:
         f.write(new_bytes)
     os.replace(tmp, dst_path)
 

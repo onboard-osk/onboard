@@ -21,6 +21,7 @@
 from __future__ import division, print_function, unicode_literals
 
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 
 try:
     import dbus
@@ -154,7 +155,7 @@ if "dbus" in globals():
             ref = dbus.service.Object.Introspect(
                 self, self._object_path, self.connection)
 
-            with minidom.parseString(ref.replace("\n", " ")) as dom:
+            with safe_minidom.parseString(ref.replace("\n", " ")) as dom:
                 for interface in dom.getElementsByTagName("interface"):
                     iface_name = interface.attributes["name"].value
                     for name, prop in properties.get(iface_name, {}).items():
