@@ -87,6 +87,7 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
             width_request=self.MINIMUM_SIZE,
             height_request=self.MINIMUM_SIZE)
         self._osk_util = osk.Util()
+        self._wm_present_cache = None
 
         WindowRectPersist.__init__(self)
         WindowManipulator.__init__(self)
@@ -349,6 +350,13 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
             WindowManipulator._handle_motion_fallback(self, dx, dy)
             return
 
+        # Without a window manager (bare X11/Xvfb) _NET_WM_MOVERESIZE is sent
+        # to the root window and nothing handles it; fall back to applying
+        # the geometry directly.
+        if not WaylandUtils.is_wayland() and not self._wm_present():
+            WindowManipulator._handle_motion_fallback(self, dx, dy)
+            return
+
         surface = self.get_surface()
         if not surface or not self._pointer_device or \
            self._pointer_start_point is None:
@@ -371,6 +379,17 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
             return
 
         self._native_drag_started = True
+
+    def _wm_present(self):
+        """True if an X11 window manager is running (cached)."""
+        if self._wm_present_cache is None:
+            try:
+                self._wm_present_cache = bool(
+                    self._osk_util.get_current_wm_name())
+            except Exception:
+                # Assume a WM is present; system drag is the normal path.
+                self._wm_present_cache = True
+        return self._wm_present_cache
 
     def _on_mouse_enter(self, controller, x, y):
         pass

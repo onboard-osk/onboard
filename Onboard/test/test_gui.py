@@ -614,7 +614,9 @@ class _TestGUIBase(unittest.TestCase):
         output = subprocess.check_output(
             ["xset", "q"], env=self._command_env(
                 {"LC_ALL": "C", "LANG": "C"})).decode("UTF-8")
-        match = re.search(r"^\s*01:\s*Num Lock:\s*(on|off)\s*$",
+        # xset may print all LED indicators on one line, e.g.
+        # "00: Caps Lock: off 01: Num Lock: off 02: Scroll Lock: off".
+        match = re.search(r"\b01:\s*Num Lock:\s*(on|off)\b",
                           output, re.MULTILINE)
         self.assertIsNotNone(match, "xset did not report the Num Lock state")
         return match.group(1) == "on"
