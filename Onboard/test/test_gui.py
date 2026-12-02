@@ -23,7 +23,6 @@ import time
 import tempfile
 import re
 import subprocess
-import threading
 import unittest
 from contextlib import contextmanager, ExitStack
 
@@ -43,6 +42,12 @@ DBUS_NAME = "org.onboard.Onboard"
 DBUS_PATH  = "/org/onboard/Onboard/Keyboard"
 DBUS_IFACE = "org.onboard.Onboard.Keyboard"
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+DEFAULT_LOCALE = "en_US.UTF-8"
+STARTUP_TIMEOUT = 20.0
+SHUTDOWN_TIMEOUT = 5.0
+
 
 class _TestGUIBase(unittest.TestCase):
 
@@ -60,19 +65,17 @@ class _TestGUIBase(unittest.TestCase):
             return self._keyboard
 
         def get_keys(self):
-            # if not self._keys:
-            if True:  # don't lose sync when switching layers
-                class Key:
-                    pass
-                keyboard = self.get_keyboard()
-                for id, extents, labels, states in keyboard.GetKeyState():
-                    key = Key()
-                    key.id = id
-                    key.labels = labels
-                    key.screen_rect = Rect(*extents)
-                    for name, value in states.items():
-                        setattr(key, name, value)
-                    self._keys.append(key)
+            # Refresh on every call so layer changes cannot leave stale labels.
+            self._keys = []
+            keyboard = self.get_keyboard()
+            for id, extents, labels, states in keyboard.GetKeyState():
+                key = type("Key", (), {})()
+                key.id = id
+                key.labels = labels
+                key.screen_rect = Rect(*extents)
+                for name, value in states.items():
+                    setattr(key, name, value)
+                self._keys.append(key)
 
             return self._keys
 
@@ -102,28 +105,47 @@ class _TestGUIBase(unittest.TestCase):
             return int(x), int(y)
 
     class TextWindow:
-        """ Little window with a text entry to capture Onboard's typing in."""
+        """Little GTK4 window with an entry to capture Onboard's typing."""
 
         def __init__(self):
             self.loop = GLib.MainLoop()
-            self.win = Gtk.Window(default_height=50, default_width=300)
-            self.win.connect("delete-event", lambda *x: self.loop.quit())
+            self.win = Gtk.Window()
+            self.win.set_title("Onboard test input")
+            self.win.set_default_size(300, 50)
+            self.win.connect("close-request", self._on_close_request)
             self.entry = Gtk.Entry()
-            self.win.add(self.entry)
-            self.win.show_all()
+            self.win.set_child(self.entry)
             self._running = True
+            self._closed = False
+            self._text = ""
+            self.win.present()
+            self.entry.grab_focus()
+            self._wait_until_mapped()
+
+        def _on_close_request(self, *_args):
+            self._running = False
+            self.loop.quit()
+            return False
+
+        def _wait_until_mapped(self):
+            deadline = time.monotonic() + STARTUP_TIMEOUT
+            while not self.win.get_mapped() and time.monotonic() < deadline:
+                self.process_events()
+                time.sleep(0.01)
             self.process_events()
-            #threading.Thread(target=self.run_loop).start()
 
         def close(self):
-            text = self.entry.get_text()
-            self.process_events()
-            self.loop.quit()
-            self.process_events()
-            self._running = False
-            self.win.destroy()
-            self.process_events()
-            return text
+            if not self._closed:
+                self._text = self.entry.get_text()
+                self._closed = True
+                self._running = False
+                self.process_events()
+                self.loop.quit()
+                self.win.close()
+                self.process_events()
+                self.win.destroy()
+                self.process_events()
+            return self._text
 
         def process_events(self):
             while self.loop.get_context().iteration(False):
@@ -138,21 +160,92 @@ class _TestGUIBase(unittest.TestCase):
         self._dir = self._tmp_dir.name
         self._user_dir = os.path.join(self._dir, "onboard")
         self._model_dir = os.path.join(self._user_dir, "models")
+        self._config_home = os.path.join(self._dir, "config")
+        self._cache_home = os.path.join(self._dir, "cache")
+        self._schema_dir = os.path.join(self._dir, "schemas")
+        os.makedirs(os.path.join(self._config_home, "dconf"), exist_ok=True)
+        os.makedirs(self._cache_home, exist_ok=True)
+        os.makedirs(self._schema_dir, exist_ok=True)
 
-        # setup a fresh dconf database
-        self._dconf_db_name = "_onboard_test_db"
-        self._dconf_db_fn = os.path.join(self.get_config_home(),
-                                         "dconf", self._dconf_db_name)
+        # Compile the schema from this checkout, not whichever Onboard version
+        # happens to be installed on the host.
+        schema_env = dict(os.environ, LC_ALL="C", LANG="C")
+        subprocess.check_call([
+            "glib-compile-schemas",
+            "--targetdir=" + self._schema_dir,
+            os.path.join(PROJECT_ROOT, "data"),
+        ], env=schema_env)
+
+        # Use a fresh dconf database below the temporary XDG config home. The
+        # fixed database name is safe because every test has its own home.
+        self._dconf_db_name = "onboard_test"
+        self._dconf_db_fn = os.path.join(self._config_home, "dconf",
+                                         self._dconf_db_name)
         self._dconf_profile_fn = os.path.join(self._dir, "dconf_profile")
         self._write_file(self._dconf_profile_fn,
                          ["user-db:" + self._dconf_db_name])
-        self._dconf_reset()  # clear everything
+        self._previous_dbus_session_bus_address = \
+            os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        bus_env = self._command_env()
+        bus_env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        self._dbus_daemon = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+            env=bus_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True)
+        self._dbus_session_bus_address = \
+            self._dbus_daemon.stdout.readline().strip()
+        if not self._dbus_session_bus_address:
+            self._dbus_daemon.terminate()
+            self._dbus_daemon.wait(timeout=SHUTDOWN_TIMEOUT)
+            raise RuntimeError("failed to start the test D-Bus session")
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = \
+            self._dbus_session_bus_address
 
-        self._bus = dbus.SessionBus(mainloop=DBusGMainLoop())
+        self._dconf_reset()  # clear everything
+        self._bus = dbus.bus.BusConnection(
+            self._dbus_session_bus_address,
+            mainloop=DBusGMainLoop())
 
     def tearDown(self):
-        os.remove(self._dconf_db_fn)
+        if getattr(self, "_bus", None):
+            self._bus.close()
+        if self._previous_dbus_session_bus_address is None:
+            os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        else:
+            os.environ["DBUS_SESSION_BUS_ADDRESS"] = \
+                self._previous_dbus_session_bus_address
+        if getattr(self, "_dbus_daemon", None):
+            if self._dbus_daemon.poll() is None:
+                self._dbus_daemon.terminate()
+                self._dbus_daemon.wait(timeout=SHUTDOWN_TIMEOUT)
+            if self._dbus_daemon.stdout:
+                self._dbus_daemon.stdout.close()
+        if os.path.exists(self._dconf_db_fn):
+            os.remove(self._dconf_db_fn)
         self._tmp_dir.cleanup()
+
+    def _command_env(self, overrides=None):
+        """Return the isolated environment shared by apps and test helpers."""
+        env = dict(os.environ)
+        env.pop("LANGUAGE", None)
+        env.update({
+            "DCONF_PROFILE": self._dconf_profile_fn,
+            "GSETTINGS_BACKEND": "dconf",
+            "GSETTINGS_SCHEMA_DIR": self._schema_dir,
+            "XDG_DATA_HOME": self._dir,
+            "XDG_CONFIG_HOME": self._config_home,
+            "XDG_CACHE_HOME": self._cache_home,
+            "LANG": DEFAULT_LOCALE,
+            "LC_ALL": DEFAULT_LOCALE,
+            # Geometry and pointer helpers intentionally test the X11 path.
+            "GDK_BACKEND": "x11",
+            "NO_AT_BRIDGE": "1",
+        })
+        overrides = overrides or {}
+        if "LANG" in overrides and "LC_ALL" not in overrides:
+            env["LC_ALL"] = overrides["LANG"]
+        env.update(overrides)
+        return env
 
     def assertRectInRange(self, r_result, r_expect, tolerance=0):
         for attr in Rect.attributes:
@@ -229,6 +322,39 @@ class _TestGUIBase(unittest.TestCase):
         self._gsettings_set("org.onboard.window.portrait", "width", r.w)
         self._gsettings_set("org.onboard.window.portrait", "height", r.h)
 
+    def _get_native_window_rect(self, process, title=None):
+        """Read an application's visible X11 geometry through xdotool."""
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        env = self._command_env({"LC_ALL": "C", "LANG": "C"})
+        while time.monotonic() < deadline:
+            result = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--pid",
+                 str(process.pid)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, env=env)
+            window_ids = result.stdout.split()
+            if title is not None:
+                window_ids = [xid for xid in window_ids
+                              if subprocess.check_output(
+                                  ["xdotool", "getwindowname", xid],
+                                  text=True, env=env).strip() == title]
+            if len(window_ids) == 1:
+                geometry = subprocess.check_output(
+                    ["xdotool", "getwindowgeometry", "--shell",
+                     window_ids[0]], text=True, env=env)
+                values = dict(re.findall(r"^(X|Y|WIDTH|HEIGHT)=([0-9]+)$",
+                                         geometry, re.MULTILINE))
+                if len(values) == 4:
+                    return Rect(int(values["X"]), int(values["Y"]),
+                                int(values["WIDTH"]), int(values["HEIGHT"]))
+            if process.poll() is not None:
+                break
+            time.sleep(0.05)
+        self.fail("expected one visible native window for pid {}{}; got {}"
+                  .format(process.pid,
+                          " titled {!r}".format(title) if title else "",
+                          window_ids))
+
     def _get_icon_palette_rect(self):
         return self._get_icon_palette_landscape_rect()
 
@@ -282,10 +408,11 @@ class _TestGUIBase(unittest.TestCase):
     def _mouse_sweep(self, x0, y0, x1, y1, step=5):
         xd = x1 - x0
         yd = y1 - y0
-        n = int(max(abs(xd), abs(yd)) / step)
+        n = max(1, int(max(abs(xd), abs(yd)) / step))
         for i in range(n):
-            x = x0 + xd * i / (n - 1)
-            y = y0 + yd * i / (n - 1)
+            scale = i / (n - 1) if n > 1 else 1.0
+            x = x0 + xd * scale
+            y = y0 + yd * scale
             self._xte("mousemove", int(x), int(y))
             # time.sleep(0.1)
 
@@ -311,95 +438,119 @@ class _TestGUIBase(unittest.TestCase):
         time.sleep(0.3)
 
     @contextmanager
-    def _run_onboard(self, params=[], env={},
+    def _run_onboard(self, params=None, env=None,
                      capture_output=False, print_output=False):
-        with self._run_onboard_script("./onboard", params, env,
+        if self._bus.name_has_owner(DBUS_NAME):
+            self.fail("{} is already owned by another process".format(DBUS_NAME))
+        command = os.path.join(PROJECT_ROOT, "onboard")
+        with self._run_onboard_script(command, params, env,
                                       capture_output, print_output) as p:
-            self._wait_name_owner_changed(self._bus, DBUS_NAME)
-            time.sleep(1)
+            self._wait_name_owner_changed(self._bus, DBUS_NAME, p,
+                                          STARTUP_TIMEOUT)
+            self._wait_process_delay(p, 1.0)
             instance = self.OnboardRemoteInstance(p, self._bus)
             yield instance
-            p.terminate()
 
     @contextmanager
-    def _run_onboard_settings(self, params=[], env={},
+    def _run_onboard_settings(self, params=None, env=None,
                               capture_output=False, print_output=False,
                               delay=2.0):
-        with self._run_onboard_script("./onboard-settings",
-                                      params, env,
+        command = os.path.join(PROJECT_ROOT, "onboard-settings")
+        with self._run_onboard_script(command, params, env,
                                       capture_output, print_output) as p:
-            time.sleep(delay)
+            self._wait_process_delay(p, delay)
             yield p
-            p.terminate()
-            # self._xte("key", "Escape")
 
     @contextmanager
-    def _run_onboard_script(self, command, params=[], _env={},
+    def _run_onboard_script(self, command, params=None, _env=None,
                             capture_output=False, print_output=False):
-        try:
-            env = dict(os.environ)
-            env["DCONF_PROFILE"] = self._dconf_profile_fn
-            env["XDG_DATA_HOME"] = self._dir
-            env["LANG"] = "en_US.UTF-8"
-            env.update(_env)
+        if capture_output and print_output:
+            raise ValueError("choose either capture_output or print_output")
 
-            cmd_line = [command]
-            if params:
-                cmd_line += params
-
+        cmd_line = [command] + list(params or [])
+        env = self._command_env(_env)
+        p = None
+        with ExitStack() as output_files:
             if capture_output:
-                stdout_opt = subprocess.PIPE
-                stderr_opt = subprocess.PIPE
+                stdout_file = output_files.enter_context(tempfile.TemporaryFile(
+                    mode="w+t", encoding="UTF-8"))
+                stderr_file = output_files.enter_context(tempfile.TemporaryFile(
+                    mode="w+t", encoding="UTF-8"))
+                stdout_opt, stderr_opt = stdout_file, stderr_file
             elif print_output:
-                stdout_opt = subprocess.PIPE
-                stderr_opt = subprocess.STDOUT
+                stdout_file = output_files.enter_context(tempfile.TemporaryFile(
+                    mode="w+t", encoding="UTF-8"))
+                stderr_file = None
+                stdout_opt, stderr_opt = stdout_file, subprocess.STDOUT
             else:
-                stdout_opt = None
-                stderr_opt = None
+                stdout_file = stderr_file = None
+                stdout_opt = stderr_opt = None
 
-            p = subprocess.Popen(cmd_line, env=env,
-                                 stdout=stdout_opt,
-                                 stderr=stderr_opt,
-                                 close_fds=True,
-                                 universal_newlines=True,
-                                 )
-            yield p
+            try:
+                p = subprocess.Popen(
+                    cmd_line, env=env, cwd=PROJECT_ROOT,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout_opt, stderr=stderr_opt,
+                    close_fds=True, universal_newlines=True)
+                yield p
+            finally:
+                if p is not None:
+                    self._stop_process(p)
+                    if capture_output:
+                        p.stdout_lines = self._read_output_lines(stdout_file)
+                        p.stderr_lines = self._read_output_lines(stderr_file)
+                    elif print_output:
+                        # Keep the old diagnostic filtering for downstream
+                        # warnings that do not affect settings startup.
+                        blacklist = [
+                            "is deprecated and shouldn't be used anymore",
+                            "builder.add_from_file",
+                            "GtkDialog mapped without a transient parent",
+                        ]
+                        for line in self._read_output_lines(stdout_file):
+                            if line and not any(s in line for s in blacklist):
+                                print("stderr:", line, file=sys.stderr)
 
-        finally:
-            if capture_output:
-                p.stdout_lines = [line.replace("\n", "") for line in p.stdout]
-                p.stderr_lines = [line.replace("\n", "") for line in p.stderr]
+    @staticmethod
+    def _stop_process(process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=SHUTDOWN_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        try:
+            process.wait(timeout=SHUTDOWN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=SHUTDOWN_TIMEOUT)
 
-                # prevent ResourceWarning:
-                # unclosed file <_io.BufferedReader name=12> testMethod()
-                p.stderr.close()
-                p.stdout.close()
+    @staticmethod
+    def _read_output_lines(output_file):
+        output_file.flush()
+        output_file.seek(0)
+        return output_file.read().splitlines()
 
-            elif print_output:
-                # filter out annoying Gtk deprecation warnings
-                # we cannot remove yet
-                blacklist = [
-                    "is deprecated and shouldn't be used anymore",
-                    "builder.add_from_file",
-                    "GtkDialog mapped without a transient parent",
-                ]
-                for line in p.stdout:
-                    line = line.replace("\n", "")
-                    if line and \
-                       not any(s in line for s in blacklist):
-                        print("stderr:", line, file=sys.stderr)
-
-                # prevent ResourceWarning:
-                # unclosed file <_io.BufferedReader name=12> testMethod()
-                p.stdout.close()
+    @staticmethod
+    def _wait_process_delay(process, delay):
+        deadline = time.monotonic() + delay
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(
+                    "{} exited during startup with status {}".format(
+                        process.args[0], process.returncode))
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        if process.poll() is not None:
+            raise RuntimeError("{} exited with status {}".format(
+                process.args[0], process.returncode))
 
     def _system_gsettings_set(self, schema, key, value):
-        self._gsettings_set_with_env(schema, key, value, None)
+        # Simulate system-wide desktop settings in the same isolated database
+        # seen by Onboard; never modify the developer's real session.
+        self._gsettings_set(schema, key, value)
 
     def _gsettings_set(self, schema, key, value):
-        env = dict(os.environ)
-        env["DCONF_PROFILE"] = self._dconf_profile_fn
-        env["LANG"] = "en_US.UTF-8"
+        env = self._command_env({"LC_ALL": "C", "LANG": "C"})
         self._gsettings_set_with_env(schema, key, value, env)
 
     def _gsettings_set_with_env(self, schema, key, value, env):
@@ -410,23 +561,20 @@ class _TestGUIBase(unittest.TestCase):
         else:
             valstr = str(value)
 
-        p = subprocess.Popen(["gsettings", "set",
-                              schema, key, valstr], env=env)
-        p.wait()
+        subprocess.check_call(["gsettings", "set", schema, key, valstr],
+                              env=env)
 
     def _system_gsettings_get(self, schema, key):
-        return self._gsettings_get_with_env(schema, key, None)
+        return self._gsettings_get(schema, key)
 
     def _gsettings_get(self, schema, key):
-        env = dict(os.environ)
-        env["DCONF_PROFILE"] = self._dconf_profile_fn
-        env["LANG"] = "en_US.UTF-8"
+        env = self._command_env({"LC_ALL": "C", "LANG": "C"})
         return self._gsettings_get_with_env(schema, key, env)
 
     def _gsettings_get_with_env(self, schema, key, env):
-        valstr = subprocess.check_output(["gsettings", "get",
-                                         schema, key], env=env)
-        valstr = valstr.decode("UTF-8").replace("\n", "")
+        valstr = subprocess.check_output(
+            ["gsettings", "get", schema, key], env=env)
+        valstr = valstr.decode("UTF-8").strip()
         if valstr == "true":
             value = True
         elif valstr == "false":
@@ -442,30 +590,44 @@ class _TestGUIBase(unittest.TestCase):
         return value
 
     def _dconf_reset(self):
-        env = dict(os.environ)
-        env["DCONF_PROFILE"] = self._dconf_profile_fn
-        env["LANG"] = "en_US.UTF-8"
+        env = self._command_env({"LC_ALL": "C", "LANG": "C"})
         subprocess.check_call(["dconf", "reset", "-f", "/"], env=env)
 
     def _xte(self, *params):
-        env = dict(os.environ)
-        env["LANG"] = "en_US.UTF-8"
-        command = ["xte", " ".join(str(p) for p in params)]
-        # print(command, file=sys.stderr)
-        subprocess.check_call(command, env=env)
+        """Compatibility shim using xdotool's XTest operations."""
+        operation = str(params[0])
+        args = [str(p) for p in params[1:]]
+        commands = {
+            "mousemove": "mousemove",
+            "mouseclick": "click",
+            "mousedown": "mousedown",
+            "mouseup": "mouseup",
+            "key": "key",
+        }
+        if operation not in commands:
+            raise ValueError("unsupported pointer/key operation: " + operation)
+        command = ["xdotool", commands[operation]] + args
+        subprocess.check_call(
+            command, env=self._command_env({"LC_ALL": "C", "LANG": "C"}))
 
     def _get_numlock_state(self):
-        output = subprocess.check_output(["numlockx", "status"]).decode()
-        if " off" in output:
-            return False
-        elif " on" in output:
-            return True
-        else:
-            self.assertTrue(False)
-        return None
+        output = subprocess.check_output(
+            ["xset", "q"], env=self._command_env(
+                {"LC_ALL": "C", "LANG": "C"})).decode("UTF-8")
+        match = re.search(r"^\s*01:\s*Num Lock:\s*(on|off)\s*$",
+                          output, re.MULTILINE)
+        self.assertIsNotNone(match, "xset did not report the Num Lock state")
+        return match.group(1) == "on"
 
     def _set_numlock_state(self, on):
-        subprocess.check_call(["numlockx", "on" if on else "off"])
+        # xset can read the XKB indicator but 'xset led' only changes the
+        # physical LED. Generate a real Num_Lock key press to change the latch.
+        deadline = time.monotonic() + SHUTDOWN_TIMEOUT
+        while self._get_numlock_state() != bool(on):
+            self._xte("key", "Num_Lock")
+            time.sleep(0.1)
+            if time.monotonic() >= deadline:
+                self.fail("failed to set Num Lock to {}".format(bool(on)))
 
     def _rotate_screen(self, rotation):
         output = subprocess.check_output(
@@ -479,18 +641,42 @@ class _TestGUIBase(unittest.TestCase):
                 ['xrandr', "--output", output, "--rotate", "left"])
 
     @staticmethod
-    def _wait_name_owner_changed(bus, name):
+    def _wait_name_owner_changed(bus, name, process=None,
+                                 timeout=STARTUP_TIMEOUT):
+        loop = GLib.MainLoop()
+        state = {"error": None}
 
-        def on_name_owner_changed(name, old, new):
-            if not old:
+        def on_name_owner_changed(changed_name, old, new):
+            if changed_name == name and not old and new:
                 loop.quit()
 
-        bus.add_signal_receiver(on_name_owner_changed,
-                                "NameOwnerChanged",
-                                dbus.BUS_DAEMON_IFACE,
-                                arg0=name)
-        loop = GLib.MainLoop()
-        loop.run()
+        def check_ready():
+            if bus.name_has_owner(name):
+                loop.quit()
+            elif process is not None and process.poll() is not None:
+                state["error"] = (
+                    "{} exited before exporting {} (status {})".format(
+                        process.args[0], name, process.returncode))
+                loop.quit()
+            elif time.monotonic() >= deadline:
+                state["error"] = "timed out waiting for D-Bus name " + name
+                loop.quit()
+            return True
+
+        receiver = bus.add_signal_receiver(
+            on_name_owner_changed, "NameOwnerChanged",
+            dbus.BUS_DAEMON_IFACE, arg0=name)
+        deadline = time.monotonic() + timeout
+        source_id = GLib.timeout_add(50, check_ready)
+        try:
+            check_ready()
+            if not bus.name_has_owner(name) and state["error"] is None:
+                loop.run()
+        finally:
+            GLib.Source.remove(source_id)
+            bus.remove_signal_receiver(receiver)
+        if state["error"]:
+            raise RuntimeError(state["error"])
 
     @staticmethod
     def get_config_home(file=None):
@@ -512,8 +698,8 @@ class _TestGUIBase(unittest.TestCase):
     @staticmethod
     def _write_file(fn, lines):
         with open(fn, mode="w", encoding="UTF-8") as f:
-            for l in lines:
-                f.write(l)
+            for line in lines:
+                f.write(line + "\n")
 
     @staticmethod
     def _touch(fn, size):
@@ -530,7 +716,7 @@ class TestWindowHandling(_TestGUIBase):
         r = self._get_window_rect()
         dx = 100
         dy = 200
-        with self._run_onboard():
+        with self._run_onboard() as instance:
             x, y = self._key_center(r, "move")
             self._xte("mousemove", x, y)
             self._xte("mousedown", 1)
@@ -539,10 +725,14 @@ class TestWindowHandling(_TestGUIBase):
             time.sleep(0.5)
             self._xte("mouseup", 1)
             time.sleep(0.5)
+            native_rect = self._get_native_window_rect(
+                instance.process, title="Onboard")
 
         k = 20  # ignore a few lost pixels due to drag threshold and xte moving
         r_expect = r.offset(dx, dy)
         r_result = self._get_window_rect()
+        self.assertRectInRange(native_rect, r_expect, k)
+        self.assertRectInRange(native_rect, r_result, 1)
         self.assertEqual(r_expect.get_size(), r_result.get_size())
         self.assertTrue(r_expect.x - k <= r_result.x <= r_expect.x,
                         "expected={} result={}".format(r_expect.x, r_result.x))
@@ -567,7 +757,7 @@ class TestWindowHandling(_TestGUIBase):
         dy = 200
         dx_handle = 5
         dy_handle = 5
-        with self._run_onboard():
+        with self._run_onboard() as instance:
             x, y = r.right() - dx_handle, r.bottom() - dy_handle
             self._xte("mousemove", x, y)
             self._xte("mousedown", 1)
@@ -576,12 +766,16 @@ class TestWindowHandling(_TestGUIBase):
             time.sleep(0.5)
             self._xte("mouseup", 1)
             time.sleep(0.5)
+            native_rect = self._get_native_window_rect(
+                instance.process, title="Onboard")
 
         k = 20  # ignore a few lost pixels due to drag threshold and xte moving
         r_expect = r.copy()
         r_expect.w = r.w + dx
         r_expect.h = r.h + dy
         r_result = self._get_window_rect()
+        self.assertRectInRange(native_rect, r_expect, k)
+        self.assertRectInRange(native_rect, r_result, 1)
 
         self.assertEqual(r_expect.left_top(), r_result.left_top())
         self.assertTrue(r_expect.w - k <= r_result.w <= r_expect.w,
@@ -606,7 +800,7 @@ class TestWindowHandling(_TestGUIBase):
         r = self._get_icon_palette_rect()
         dx = 100
         dy = 200
-        with self._run_onboard():
+        with self._run_onboard() as instance:
             x, y = (int(val) for val in r.get_center())
             self._xte("mousemove", x, y)
             self._xte("mousedown", 1)
@@ -615,10 +809,13 @@ class TestWindowHandling(_TestGUIBase):
             time.sleep(0.5)
             self._xte("mouseup", 1)
             time.sleep(0.5)
+            native_rect = self._get_native_window_rect(instance.process)
 
         k = 10  # ignore a few lost pixels due to drag threshold and xte moving
         r_expect = r.offset(dx, dy)
         r_result = self._get_icon_palette_rect()
+        self.assertRectInRange(native_rect, r_expect, k)
+        self.assertRectInRange(native_rect, r_result, 1)
         self.assertEqual(r_expect.get_size(), r_result.get_size())
         self.assertTrue(r_expect.x - k <= r_result.x <= r_expect.x,
                         "expected={} result={}".format(r_expect.x, r_result.x))
@@ -644,7 +841,7 @@ class TestWindowHandling(_TestGUIBase):
         dy = 200
         dx_handle = 5
         dy_handle = 5
-        with self._run_onboard():
+        with self._run_onboard() as instance:
             x, y = r.right() - dx_handle, r.bottom() - dy_handle
             self._xte("mousemove", x, y)
             self._xte("mousedown", 1)
@@ -653,12 +850,15 @@ class TestWindowHandling(_TestGUIBase):
             time.sleep(0.5)
             self._xte("mouseup", 1)
             time.sleep(0.5)
+            native_rect = self._get_native_window_rect(instance.process)
 
         k = 10  # ignore a few lost pixels due to drag threshold and xte moving
         r_expect = r.copy()
         r_expect.w = r.w + dx
         r_expect.h = r.h + dy
         r_result = self._get_icon_palette_rect()
+        self.assertRectInRange(native_rect, r_expect, k)
+        self.assertRectInRange(native_rect, r_result, 1)
 
         self.assertEqual(r_expect.left_top(), r_result.left_top())
         self.assertTrue(r_expect.w - k <= r_result.w <= r_expect.w,
@@ -855,6 +1055,22 @@ class TestWindowHandling(_TestGUIBase):
 
 class TestKeys(_TestGUIBase):
 
+    def test_typing(self):
+        self._enable_major_features(auto_show=False)
+        self._use_system_defaults(False)
+        self._gsettings_set("org.onboard", "layout", "Small")
+
+        tw = self.TextWindow()
+        try:
+            with self._run_onboard() as instance:
+                tw.entry.grab_focus()
+                self._click_string(instance, "abc ")
+                tw.process_events()
+            text = tw.close()
+        finally:
+            text = tw.close()
+        self.assertEqual(text, "abc ")
+
     @unittest.skip("freezes too easily")
     def test_modifier_unlatching(self):
         tests = (
@@ -894,8 +1110,8 @@ class TestKeys(_TestGUIBase):
                 tw = self.TextWindow()
                 with self._run_onboard() as instance:
                     groups = [m.groups() for m
-                              in re.finditer("(?: \[ ([^\]]*) ) |"
-                                             "(?: \] ([^\[]*) )",
+                              in re.finditer(r"(?: \[ ([^\]]*) ) |"
+                                             r"(?: \] ([^\[]*) )",
                                              challenge, re.VERBOSE)]
                     for key_id, text in groups:
                         if key_id:
@@ -942,31 +1158,34 @@ class TestKeys(_TestGUIBase):
 
         old_state = self._get_numlock_state()
 
-        for comment, skrd, active_before, toggle, active_after in tests:
-            self._set_numlock_state(active_before)
-            self._gsettings_set("org.onboard.keyboard",
-                                "sticky-key-release-delay", skrd)
+        try:
+            for comment, skrd, active_before, toggle, active_after in tests:
+                self._set_numlock_state(active_before)
+                self._gsettings_set("org.onboard.keyboard",
+                                    "sticky-key-release-delay", skrd)
 
-            with self._run_onboard() as instance:
-                if toggle:
-                    self._click_key(instance, "layer1")
-                    self._click_key(instance, "NMLK")
-                else:
-                    time.sleep(1)
+                with self._run_onboard() as instance:
+                    if toggle:
+                        self._click_key(instance, "layer1")
+                        self._click_key(instance, "NMLK")
+                    else:
+                        time.sleep(1)
 
-            if not toggle:  # run twice only the first two times
-                with self._run_onboard():
-                    time.sleep(1)
+                if not toggle:  # run twice only the first two times
+                    with self._run_onboard():
+                        time.sleep(1)
 
-            self.assertEqual(self._get_numlock_state(), active_after, comment)
-
-        self._set_numlock_state(old_state)
+                self.assertEqual(self._get_numlock_state(), active_after,
+                                 comment)
+        finally:
+            self._set_numlock_state(old_state)
 
 
 class TestMisc(_TestGUIBase):
 
     def test_valid_test_environment(self):
-        # write to dconf database to make sure it exists
+        # Write a non-default value first so dconf creates its database.
+        self._gsettings_set("org.onboard", "use-system-defaults", False)
         self._gsettings_set("org.onboard", "use-system-defaults", True)
         self.assertEqual(
             self._gsettings_get("org.onboard", "use-system-defaults"),

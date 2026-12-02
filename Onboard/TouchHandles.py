@@ -21,7 +21,7 @@
 
 from __future__ import division, print_function, unicode_literals
 
-from math import pi, sqrt
+from math import pi
 import cairo
 
 from Onboard.utils       import Rect, drop_shadow
@@ -139,18 +139,11 @@ class TouchHandle(object):
         radius = self.get_radius() * self._hit_proximity_factor
 
         if rect and rect.is_point_within(point):
-            _win = self._window.get_window()
-            if _win:
-                context = _win.cairo_create()
-                self._build_handle_path(context, rect, radius)
-                return context.in_fill(*point)
+            surface = cairo.RecordingSurface(cairo.CONTENT_ALPHA, None)
+            context = cairo.Context(surface)
+            self._build_handle_path(context, rect, radius)
+            return context.in_fill(*point)
         return False
-
-        xc, yc = rect.get_center()
-        dx = xc - point[0]
-        dy = yc - point[1]
-        d = sqrt(dx*dx + dy*dy)
-        return d <= radius
 
     def draw(self, context):
         if self.pressed:
@@ -317,7 +310,8 @@ class TouchHandle(object):
     def redraw(self):
         rect = self.get_shadow_rect()
         if rect:
-            self._window.queue_draw_area(*rect)
+            # GTK4 invalidates the complete drawing area.
+            self._window.queue_draw()
 
 
 class TouchHandles(object):

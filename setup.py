@@ -62,34 +62,12 @@ except ImportError:
     sys.exit(1)
 
 
-def get_gnome_shell_version():
-    """Returns 'legacy' or 'current' based on GNOME Shell version"""
-    try:
-        result = subprocess.run(["gnome-shell", "--version"], stdout=subprocess.PIPE, text=True)
-        match = re.search(r"(\d+)\.(\d+)", result.stdout)  # Extract major.minor version
-        if match:
-            major_version = int(match.group(1))
-            minor_version = int(match.group(2))
-
-            # Define threshold for legacy vs. current
-            if major_version < 45:  # Adjust if needed
-                return "legacy"
-            else:
-                return "current"
-        else:
-            return "current" # gnome-shell not found fall back to current
-    except FileNotFoundError:
-        return "current"  # gnome-shell not found fall back to current
-    
-gnome_shell_version = get_gnome_shell_version()
-
 current_ver = version.Version(DistUtilsExtra.auto.__version__)
 required_ver = version.Version('2.12')
 assert current_ver >= required_ver , 'needs DistUtilsExtra.auto >= 2.12'
 
 project_root = dirname(abspath(__file__))
-build_root = join(project_root, 'build', 'lib*{}.*' \
-                  .format(sys.version_info.major))
+build_root = join(project_root, 'build', 'lib*')
 libs_to_symlink = [['Onboard', 'osk*.so'],
                    ['Onboard/pypredict', 'lm*.so']]
 setup_command = sys.argv[1] if len(sys.argv) >= 2 else ""
@@ -121,7 +99,7 @@ def pkgconfig(*packages, **kw):
 
     if status != 0:
         print('setup.py: pkg-config returned exit code %d' % status, file=sys.stderr)
-        print('setup.py: sdist needs libgtk-3-dev, libxtst-dev, libxkbfile-dev, libdconf-dev, libcanberra-dev, libhunspell-dev and libudev-dev')
+        print('setup.py: sdist needs libgtk-4-dev, libxtst-dev, libxkbfile-dev, libdconf-dev, libcanberra-dev, libhunspell-dev and libudev-dev')
         sys.exit(1)
 
     flag_map = {'-I': 'include_dirs', '-L': 'library_dirs', '-l': 'libraries'}
@@ -273,7 +251,8 @@ class Extension_osk(Extension):
                                "-Werror=declaration-after-statement",
                                ] + (["-Wlogical-op"] if platform.system() == "Linux" else []),
 
-                           **pkgconfig('gdk-3.0', 'x11', 'xi', 'xtst', 'xkbfile',
+                           **pkgconfig('gtk4-x11', 'x11', 'xi', 'xtst', 'xkbfile',
+                                       'wayland-client', 'xkbcommon',
                                        'dconf', 'libcanberra', 'hunspell',
                                        'libudev')
                            )
@@ -656,10 +635,14 @@ DistUtilsExtra.auto.setup(
                   ('share/onboard/models', glob.glob('models/*.lm')),
                   ('share/onboard/tools', glob.glob('Onboard/pypredict/tools/checkmodels')),
                   ('share/onboard/emojione/svg', glob.glob('emojione/svg/*.svg')),
+                  # Ship the ES-module extension for GNOME Shell 45+.
+                  # The legacy variant (gnome/legacy) targets older shells
+                  # and must be packaged separately; do not pick one based
+                  # on the build host's installed gnome-shell.
                   ('share/gnome-shell/extensions/Onboard_Indicator@onboard.org',
-                      glob_files('gnome/{}/Onboard_Indicator@onboard.org/*'.format(gnome_shell_version))),
+                      glob_files('gnome/current/Onboard_Indicator@onboard.org/*')),
                   ('share/gnome-shell/extensions/Onboard_Indicator@onboard.org/schemas',
-                      glob_files('gnome/{}/Onboard_Indicator@onboard.org/schemas/*'.format(gnome_shell_version))),
+                      glob_files('gnome/current/Onboard_Indicator@onboard.org/schemas/*')),
                   # Bundled keyboard-window helper extension for GNOME
                   ('share/onboard/gnome-extension/onboard@onboard.local',
                       glob.glob('data/gnome-extension/onboard@onboard.local/*')),

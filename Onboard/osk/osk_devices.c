@@ -20,8 +20,8 @@
 
 #include "osk_module.h"
 
-#include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>
 #include <X11/extensions/XInput2.h>
 
 #define XI_PROP_PRODUCT_ID "Device Product ID"
@@ -35,11 +35,25 @@ translate_state (XIModifierState *mods_state,
                  XIButtonState   *button_state,
                  XIGroupState    *group_state);
 
-static unsigned int gdk_button_masks[] = {GDK_BUTTON1_MASK,
-                                          GDK_BUTTON2_MASK,
-                                          GDK_BUTTON3_MASK,
-                                          GDK_BUTTON4_MASK,
-                                          GDK_BUTTON5_MASK};
+static const unsigned int button_masks[] = {Button1Mask,
+                                            Button2Mask,
+                                            Button3Mask,
+                                            Button4Mask,
+                                            Button5Mask};
+
+/* Public GdkEventType values in GTK4. Kept numeric so this low-level module
+ * need not depend on GDK merely to pass events to Python. */
+enum {
+    OSK_EVENT_MOTION_NOTIFY  = 1,
+    OSK_EVENT_BUTTON_PRESS   = 2,
+    OSK_EVENT_BUTTON_RELEASE = 3,
+    OSK_EVENT_ENTER_NOTIFY   = 6,
+    OSK_EVENT_LEAVE_NOTIFY   = 7,
+    OSK_EVENT_TOUCH_BEGIN    = 17,
+    OSK_EVENT_TOUCH_UPDATE   = 18,
+    OSK_EVENT_TOUCH_END      = 19,
+    OSK_EVENT_TOUCH_CANCEL   = 20,
+};
 
 //------------------------------------------------------------------------
 // DeviceEvent
@@ -209,13 +223,11 @@ typedef struct {
 
     GQueue   *event_queue;
     PyObject *event_handler;
-    int       button_states[G_N_ELEMENTS(gdk_button_masks)];
+    int       button_states[G_N_ELEMENTS(button_masks)];
 } OskDevices;
 
 
-static GdkFilterReturn osk_devices_event_filter (GdkXEvent  *gdk_xevent,
-                                                 GdkEvent   *gdk_event,
-                                                 OskDevices *dev);
+static gboolean osk_devices_event_filter (XEvent *event, gpointer user_data);
 
 static int osk_devices_select (OskDevices    *dev,
                                Window         win,
@@ -242,16 +254,13 @@ osk_devices_init (OskDevices *dev, PyObject *args, PyObject *kwds)
     int minor = 2;
     Status status;
 
-    /* set display before anything else! */
-    GdkDisplay* display = gdk_display_get_default ();
-
-    if (!GDK_IS_X11_DISPLAY (display)) // Wayland, MIR?
+    /* Use only the extension's private connection for XI2 event delivery. */
+    dev->dpy = osk_x_get_display ();
+    if (!dev->dpy)
     {
         PyErr_SetString (OSK_EXCEPTION, "not an X display");
         return -1;
     }
-
-    dev->dpy = GDK_DISPLAY_XDISPLAY (display);
     memset(dev->button_states, 0, sizeof(dev->button_states));
 
     if (!XQueryExtension (dev->dpy, "XInputExtension",
@@ -261,13 +270,8 @@ osk_devices_init (OskDevices *dev, PyObject *args, PyObject *kwds)
         return -1;
     }
 
-    // XIQueryVersion fails with X error BadValue if this isn't
-    // the client's very first call. Someone, probably GTK is
-    // successfully calling it before us, so just ignore the
-    // error and move on.
-    // gdk_x11_display_error_trap_push (gdk_display);
+    /* This private connection has its own XI2 version negotiation. */
     status = XIQueryVersion (dev->dpy, &major, &minor);
-    // gdk_x11_display_error_trap_pop_ignored (gdk_display);
     if (status == BadRequest)
     {
         PyErr_SetString (OSK_EXCEPTION, "XInput2 not available");
@@ -301,9 +305,7 @@ osk_devices_init (OskDevices *dev, PyObject *args, PyObject *kwds)
 
         osk_devices_select (dev, 0, XIAllDevices, mask, sizeof (mask));
 
-        gdk_window_add_filter (NULL,
-                               (GdkFilterFunc) osk_devices_event_filter,
-                               dev);
+        osk_x_add_event_filter (osk_devices_event_filter, dev);
     }
 
     dev->atom_product_id = XInternAtom(dev->dpy, XI_PROP_PRODUCT_ID, False);
@@ -320,9 +322,7 @@ osk_devices_dealloc (OskDevices *dev)
 
         osk_devices_select (dev, 0, XIAllDevices, mask, sizeof (mask));
 
-        gdk_window_remove_filter (NULL,
-                                  (GdkFilterFunc) osk_devices_event_filter,
-                                  dev);
+        osk_x_remove_event_filter (osk_devices_event_filter, dev);
 
         Py_DECREF (dev->event_handler);
 
@@ -507,23 +507,14 @@ osk_devices_call_event_handler_key (OskDevices *dev,
 }
 
 static int
-osk_x_ignore_error (Display *dpy, XErrorEvent *err)
-{
-    (void) dpy;
-    (void) err;
-    return 0;
-}
-
-static int
 osk_devices_select (OskDevices    *dev,
                     Window         win,
                     int            id,
                     unsigned char *mask,
                     unsigned int   mask_len)
 {
-    XIEventMask   events;
-    XErrorHandler old_handler;
-    GdkDisplay   *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    XIEventMask events;
+    OskXErrorTrap trap;
 
     events.deviceid = id;
     events.mask = mask;
@@ -532,16 +523,10 @@ osk_devices_select (OskDevices    *dev,
     if (win == 0)
         win = DefaultRootWindow (dev->dpy);
 
-    /* GTK destroys the X window before emitting the unrealize signal,
-     * so the window may be gone by the time we get here.
-     * GDK error traps are unreliable in this context.
-     * use a bare Xlib error handler to silently ignore BadWindow. */
-    gdk_x11_display_error_trap_push (gdk_display);
-    old_handler = XSetErrorHandler (osk_x_ignore_error);
+    /* GTK may destroy the native window before unrealize is emitted. */
+    osk_x_error_trap_push (&trap, dev->dpy);
     XISelectEvents (dev->dpy, win, &events, 1);
-    XSync (dev->dpy, False);
-    XSetErrorHandler (old_handler);
-    return gdk_x11_display_error_trap_pop (gdk_display) ? -1 : 0;
+    return osk_x_error_trap_pop (&trap) ? -1 : 0;
 }
 
 /*
@@ -556,26 +541,26 @@ translate_event_type (unsigned int xi_type)
     {
         case XI_Motion:
         case XI_RawMotion:
-            type = GDK_MOTION_NOTIFY; break;
+            type = OSK_EVENT_MOTION_NOTIFY; break;
         case XI_ButtonPress:
         case XI_RawButtonPress:
-            type = GDK_BUTTON_PRESS; break;
+            type = OSK_EVENT_BUTTON_PRESS; break;
         case XI_ButtonRelease:
         case XI_RawButtonRelease:
-            type = GDK_BUTTON_RELEASE; break;
+            type = OSK_EVENT_BUTTON_RELEASE; break;
         case XI_Enter:
-            type = GDK_ENTER_NOTIFY; break;
+            type = OSK_EVENT_ENTER_NOTIFY; break;
         case XI_Leave:
-            type = GDK_LEAVE_NOTIFY; break;
+            type = OSK_EVENT_LEAVE_NOTIFY; break;
         case XI_TouchBegin:
         case XI_RawTouchBegin:
-            type = GDK_TOUCH_BEGIN; break;
+            type = OSK_EVENT_TOUCH_BEGIN; break;
         case XI_TouchUpdate:
         case XI_RawTouchUpdate:
-            type = GDK_TOUCH_UPDATE; break;
+            type = OSK_EVENT_TOUCH_UPDATE; break;
         case XI_TouchEnd:
         case XI_RawTouchEnd:
-            type = GDK_TOUCH_END; break;
+            type = OSK_EVENT_TOUCH_END; break;
 
         default: type = 0; break;
     }
@@ -597,11 +582,11 @@ translate_state (XIModifierState *mods_state,
 
     if (button_state)
     {
-        int n = MIN ((int)G_N_ELEMENTS(gdk_button_masks), button_state->mask_len * 8);
+        int n = MIN ((int)G_N_ELEMENTS(button_masks), button_state->mask_len * 8);
         int i;
         for (i = 0; i < n; i++)
             if (XIMaskIsSet (button_state->mask, i))
-                state |= gdk_button_masks[i];
+                state |= button_masks[i];
     }
 
     if (group_state)
@@ -611,20 +596,20 @@ translate_state (XIModifierState *mods_state,
 }
 
 static int
-osk_devices_translate_keycode (int              keycode,
-                               XIGroupState    *group,
-                               XIModifierState *mods)
+osk_devices_translate_keycode (OskDevices       *dev,
+                               int               keycode,
+                               XIGroupState     *group,
+                               XIModifierState  *mods)
 {
-    unsigned int keyval = 0;
+    KeySym keysym = NoSymbol;
+    unsigned int mods_return = 0;
+    unsigned int state;
 
-//    gdk_keymap_translate_keyboard_state (gdk_keymap_get_default (),
-GdkDisplay *gdisplay = gdk_display_get_default ();
-gdk_keymap_translate_keyboard_state (gdk_keymap_get_for_display (gdisplay),
-                                         keycode,
-                                         mods->effective,
-                                         group->effective,
-                                         &keyval, NULL, NULL, NULL);
-    return (int) keyval;
+    state = XkbBuildCoreState (mods ? mods->effective : 0,
+                               group ? group->effective : 0);
+    XkbLookupKeySym (dev->dpy, (KeyCode) keycode, state,
+                     &mods_return, &keysym);
+    return (int) keysym;
 }
 
 /*
@@ -653,13 +638,16 @@ get_master_state (OskDevices* dev)
     XIModifierState mods;
     XIGroupState    group;
     unsigned int    state = 0;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap   trap;
+    Bool            status;
     int master_id = 0;
     XIGetClientPointer(dev->dpy, None, &master_id);
 
-//    gdk_error_trap_push ();
-gdk_x11_display_error_trap_push (gdk_display);
-    XIQueryPointer(dev->dpy,
+    memset (&buttons, 0, sizeof (buttons));
+    memset (&mods, 0, sizeof (mods));
+    memset (&group, 0, sizeof (group));
+    osk_x_error_trap_push (&trap, dev->dpy);
+    status = XIQueryPointer(dev->dpy,
                    master_id,
                    win,
                    &root,
@@ -671,11 +659,10 @@ gdk_x11_display_error_trap_push (gdk_display);
                    &buttons,
                    &mods,
                    &group);
-    if (!gdk_x11_display_error_trap_pop (gdk_display))
-    {
+    if (!osk_x_error_trap_pop (&trap) && status)
         state = translate_state (&mods, &buttons, &group);
-    }
 
+    XFree (buttons.mask);
     return state;
 }
 
@@ -695,9 +682,9 @@ get_current_state (OskDevices* dev)
     // override button state with what we collected in-sync
     // -> no spurious stuck keys due to erroneous state in
     // motion events.
-    for (i = 0; i < G_N_ELEMENTS(gdk_button_masks); i++)
+    for (i = 0; i < G_N_ELEMENTS(button_masks); i++)
     {
-        int mask = gdk_button_masks[i];
+        int mask = button_masks[i];
         state &= ~mask;
         if (dev->button_states[i] > 0)
             state |= mask;
@@ -820,12 +807,11 @@ handle_enter_event (int evtype, XIEvent* xievent, OskDevices* dev)
     return False;
 }
 
-static GdkFilterReturn
-osk_devices_event_filter (GdkXEvent  *gdk_xevent,
-                          GdkEvent   *gdk_event,
-                          OskDevices *dev)
+static gboolean
+osk_devices_event_filter (XEvent *xevent, gpointer user_data)
 {
-    XGenericEventCookie *cookie = &((XEvent *) gdk_xevent)->xcookie;
+    OskDevices *dev = user_data;
+    XGenericEventCookie *cookie = &xevent->xcookie;
 
     if (cookie->type == GenericEvent && cookie->extension == dev->xi2_opcode)
     {
@@ -836,10 +822,10 @@ osk_devices_event_filter (GdkXEvent  *gdk_xevent,
         //printf("device %d evtype %d type %d  detail %d win %d\n", e->deviceid, evtype, e->type, e->detail, (int)e->event);
 
         if (handle_pointing_event(evtype, event, dev))
-            return GDK_FILTER_CONTINUE;
+            return G_SOURCE_CONTINUE;
 
         if (handle_enter_event(evtype, event, dev))
-            return GDK_FILTER_CONTINUE;
+            return G_SOURCE_CONTINUE;
 
         switch (evtype)
         {
@@ -916,7 +902,7 @@ osk_devices_event_filter (GdkXEvent  *gdk_xevent,
                 if (!(event->flags & XIKeyRepeat))
                 {
                     int keycode = event->detail;
-                    int keyval = osk_devices_translate_keycode (keycode,
+                    int keyval = osk_devices_translate_keycode (dev, keycode,
                                                                 &event->group,
                                                                 &event->mods);
                     if (keyval)
@@ -935,7 +921,7 @@ osk_devices_event_filter (GdkXEvent  *gdk_xevent,
             {
                 XIDeviceEvent *event = cookie->data;
                 int keycode = event->detail;
-                int keyval = osk_devices_translate_keycode (event->detail,
+                int keyval = osk_devices_translate_keycode (dev, event->detail,
                                                             &event->group,
                                                             &event->mods);
                 if (keyval)
@@ -951,7 +937,7 @@ osk_devices_event_filter (GdkXEvent  *gdk_xevent,
         }
     }
 
-    return GDK_FILTER_CONTINUE;
+    return G_SOURCE_CONTINUE;
 }
 
 static Bool
@@ -964,16 +950,16 @@ osk_devices_get_product_id (OskDevices   *dev,
     Atom           act_type;
     int            act_format;
     unsigned long  nitems, bytes;
-    unsigned char *data;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    unsigned char *data = NULL;
+    OskXErrorTrap trap;
     *vendor_id  = 0;
     *product_id = 0;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
     rc = XIGetProperty (dev->dpy, id, dev->atom_product_id,
                         0, 2, False, XA_INTEGER,
                         &act_type, &act_format, &nitems, &bytes, &data);
-    gdk_x11_display_error_trap_pop_ignored (gdk_display);
+    osk_x_error_trap_pop_ignored (&trap);
 
     if (rc == Success && nitems == 2 && act_format == 32)
     {
@@ -1101,15 +1087,14 @@ osk_devices_get_info (PyObject *self, PyObject *args)
     PyObject     *value;
     int           id, n_devices;
     unsigned int  vid, pid;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap trap;
     if (!PyArg_ParseTuple (args, "i", &id))
         return NULL;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
     devices = XIQueryDevice (dev->dpy, id, &n_devices);
-    gdk_display_flush (gdk_display);
 
-    if (gdk_x11_display_error_trap_pop (gdk_display))
+    if (osk_x_error_trap_pop (&trap) || !devices || n_devices < 1)
     {
         PyErr_SetString (OSK_EXCEPTION, "invalid device id");
         return NULL;
@@ -1144,7 +1129,7 @@ osk_devices_attach (PyObject *self, PyObject *args)
     OskDevices       *dev = (OskDevices *) self;
     XIAttachSlaveInfo info;
     int               id, master;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap     trap;
     if (!PyArg_ParseTuple (args, "ii", &id, &master))
         return NULL;
 
@@ -1152,12 +1137,11 @@ osk_devices_attach (PyObject *self, PyObject *args)
     info.deviceid = id;
     info.new_master = master;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
 
     XIChangeHierarchy (dev->dpy, (XIAnyHierarchyChangeInfo *) &info, 1);
-    gdk_display_flush (gdk_display);
 
-    if (gdk_x11_display_error_trap_pop (gdk_display))
+    if (osk_x_error_trap_pop (&trap))
     {
         PyErr_SetString (OSK_EXCEPTION, "failed to attach device");
         return NULL;
@@ -1179,19 +1163,18 @@ osk_devices_detach (PyObject *self, PyObject *args)
     OskDevices       *dev = (OskDevices *) self;
     XIDetachSlaveInfo info;
     int               id;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap     trap;
     if (!PyArg_ParseTuple (args, "i", &id))
         return NULL;
 
     info.type = XIDetachSlave;
     info.deviceid = id;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
 
     XIChangeHierarchy (dev->dpy, (XIAnyHierarchyChangeInfo *) &info, 1);
-    gdk_display_flush (gdk_display);
 
-    if (gdk_x11_display_error_trap_pop (gdk_display))
+    if (osk_x_error_trap_pop (&trap))
     {
         PyErr_SetString (OSK_EXCEPTION, "failed to detach device");
         return NULL;
@@ -1213,7 +1196,7 @@ osk_devices_grab_device (PyObject *self, PyObject *args)
     int               id;
     int               _win;
     Window win;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap trap;
     unsigned char mask[1] = {0};
     XIEventMask events;
 
@@ -1231,11 +1214,11 @@ osk_devices_grab_device (PyObject *self, PyObject *args)
     events.mask = mask;
     events.mask_len = sizeof(mask);
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
     status = XIGrabDevice(dev->dpy, id, win, CurrentTime, None,
                                  XIGrabModeSync, XIGrabModeAsync,
                                  True, &events);
-    error = gdk_x11_display_error_trap_pop (gdk_display);
+    error = osk_x_error_trap_pop (&trap);
 
     if (status != Success || error)
     {
@@ -1260,13 +1243,13 @@ osk_devices_ungrab_device (PyObject *self, PyObject *args)
     int         id;
     Status      status;
     gint        error;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dev->dpy);
+    OskXErrorTrap trap;
     if (!PyArg_ParseTuple (args, "i", &id))
         return NULL;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dev->dpy);
     status = XIUngrabDevice(dev->dpy, id, CurrentTime);
-    error = gdk_x11_display_error_trap_pop (gdk_display);
+    error = osk_x_error_trap_pop (&trap);
     if (status != Success || error)
     {
         PyErr_Format (OSK_EXCEPTION, "failed to ungrab device (0x%x, 0x%x)",

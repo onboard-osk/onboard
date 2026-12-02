@@ -28,7 +28,7 @@ from Onboard.Version import require_gi_versions
 require_gi_versions()
 from gi.repository import GLib, Gtk, Gdk
 
-from Onboard.utils import Rect, Version
+from Onboard.utils import Rect
 from Onboard.Timer import Timer
 from Onboard.definitions import Handle, HandleFunction
 
@@ -38,6 +38,99 @@ import Onboard.osk as osk
 import logging
 _logger = logging.getLogger("WindowUtils")
 ###############
+
+
+_osk_util = None
+
+
+def _get_osk_util():
+    global _osk_util
+    if _osk_util is None:
+        _osk_util = osk.Util()
+    return _osk_util
+
+
+def get_native_xid(window):
+    """ Return the X11 window ID for a realized GTK4 window. """
+    surface = window.get_surface()
+    if surface and hasattr(surface, "get_xid"):
+        return surface.get_xid()
+    return None
+
+
+def _apply_pending_geometry(window, *_args):
+    rect = getattr(window, "_onboard_pending_geometry", None)
+    if rect is not None and get_native_xid(window):
+        _get_osk_util().move_resize(window.get_surface().get_xid(), *rect)
+
+
+def _remember_geometry(window, x, y, w, h):
+    window._onboard_pending_geometry = (int(x), int(y), int(w), int(h))
+    if not getattr(window, "_onboard_geometry_realize_connected", False):
+        window.connect("realize", _apply_pending_geometry)
+        window._onboard_geometry_realize_connected = True
+
+
+def get_window_geometry(window):
+    """ Return root coordinates and the native size of a GTK4 window. """
+    xid = get_native_xid(window)
+    if xid:
+        return _get_osk_util().get_window_geometry(xid)
+
+    rect = getattr(window, "_onboard_pending_geometry", None)
+    if rect is not None:
+        return rect
+
+    tracker_rect = getattr(window, "_window_rect", None)
+    if tracker_rect is not None:
+        return tuple(tracker_rect)
+
+    default_size = window.get_default_size()
+    w = window.get_allocated_width() or default_size[0]
+    h = window.get_allocated_height() or default_size[1]
+    return 0, 0, w, h
+
+
+def move_resize_window(window, x, y, w, h):
+    """ Move and resize an X11 window; defer it until realize if needed. """
+    w = max(1, int(w))
+    h = max(1, int(h))
+    _remember_geometry(window, x, y, w, h)
+    window.set_default_size(w, h)
+    xid = get_native_xid(window)
+    if xid:
+        _get_osk_util().move_resize(xid, int(x), int(y), w, h)
+
+
+def move_window(window, x, y):
+    rect = getattr(window, "_window_rect", None)
+    if rect is not None:
+        w, h = rect.w, rect.h
+    else:
+        _x, _y, w, h = get_window_geometry(window)
+    move_resize_window(window, x, y, w, h)
+
+
+def resize_window(window, w, h):
+    x, y, _w, _h = get_window_geometry(window)
+    move_resize_window(window, x, y, w, h)
+
+
+def get_root_pointer():
+    """ Return global pointer coordinates and button/modifier mask on X11. """
+    return _get_osk_util().get_root_pointer()
+
+
+def get_display_rect(display):
+    """ Bounding rectangle of all monitors of a GdkDisplay. """
+    rects = get_monitor_rects(display)
+    if not rects:
+        return Rect()
+    left = min(rect.x for rect in rects)
+    top = min(rect.y for rect in rects)
+    right = max(rect.right() for rect in rects)
+    bottom = max(rect.bottom() for rect in rects)
+    return Rect.from_extents(left, top, right, bottom)
 
 
 class WindowManipulator(object):
@@ -215,23 +308,28 @@ class WindowManipulator(object):
         type hint "DOCK").
         """
         window = self.get_drag_window()
-        if window:
-            x, y = sequence.root_point
+        surface = window.get_surface() if window else None
+        device = getattr(sequence, "device", None)
+        point = getattr(sequence, "surface_point", None) or sequence.point
+        if surface and device and point:
+            x, y = point
             if self.is_moving():
                 if snap_to_cursor:
                     x = x - dx # snap to cursor
                     y = y - dy
-                window.begin_move_drag(1, x, y, sequence.time)
+                surface.begin_move(device, sequence.button, x, y,
+                                   sequence.time)
             elif self.is_resizing():
 
-                # Compensate for weird begin_resize_drag behaviour:
+                # Compensate for weird begin_resize behaviour:
                 # catch up with the mouse cursor
                 if snap_to_cursor:
-                    if not self._drag_start_rect.is_point_within((x, y)):
+                    if not self._drag_start_rect.is_point_within(
+                            sequence.root_point):
                         x, y = x + dx, y + dy
 
-                window.begin_resize_drag(self._drag_handle, 1,
-                                         x, y, sequence.time)
+                surface.begin_resize(self._drag_handle, device,
+                                     sequence.button, x, y, sequence.time)
 
     def stop_system_drag(self):
         """
@@ -309,32 +407,21 @@ class WindowManipulator(object):
         pass
 
     def set_drag_cursor_at(self, point, allow_drag_cursors = True):
-        """ set the mouse cursor """
-        window = self.get_window()
-        if not window:
-            return
-
-        cursor_type = None
+        """ Set the mouse cursor using GTK4's named cursors. """
+        cursor_name = None
         if allow_drag_cursors or \
            not self._drag_handle is None:    # already dragging a handle?
-            cursor_type = self.get_drag_cursor_at(point)
+            cursor_name = self.get_drag_cursor_at(point)
 
-        # set/reset cursor
-        if not cursor_type is None:
-            cursor = Gdk.Cursor(cursor_type)
-            if cursor:
-                window.set_cursor(cursor)
-        else:
-            window.set_cursor(None)
+        cursor = None
+        if cursor_name:
+            cursor = Gdk.Cursor.new_from_name(cursor_name)
+        self.set_cursor(cursor)
 
     def reset_drag_cursor(self):
-        """ set the mouse cursor """
-        window = self.get_window()
-        if not window:
-            return
-
-        if self._drag_handle is None:    # not dragging a handle?
-            window.set_cursor(None)
+        """ Restore the default cursor after leaving a drag handle. """
+        if self._drag_handle is None:
+            self.set_cursor(None)
 
     def get_drag_cursor_at(self, point):
         hit = self._drag_handle
@@ -364,17 +451,15 @@ class WindowManipulator(object):
         # Find the pointer position for the occasions when we are
         # not being called from an event (move button).
         if not point:
-            rootwin = Gdk.get_default_root_window()
-            dunno, x_root, y_root, mask = rootwin.get_pointer()
+            x_root, y_root, _mask = get_root_pointer()
             point = (x_root, y_root)
 
-        # rmember pointer and window positions
+        # Remember pointer and window positions.
         window = self.get_drag_window()
-        x, y = window.get_position()
+        x, y, w, h = get_window_geometry(window)
         self._drag_start_pointer = point
         self._drag_start_offset = [point[0] - x, point[1] - y]
-        self._drag_start_rect = Rect.from_position_size(window.get_position(),
-                                                        window.get_size())
+        self._drag_start_rect = Rect(x, y, w, h)
         # not yet actually moving the window
         self._drag_active = False
 
@@ -454,12 +539,7 @@ class WindowManipulator(object):
         """
         window = self.get_drag_window()
         if window:  # don't crash on exit
-            gdk_win = window.get_window()
-            if gdk_win:
-                x, y = gdk_win.get_root_origin()
-            else:
-                x, y = window.get_position()
-            w, h = window.get_size()
+            x, y, w, h = get_window_geometry(window)
             # Use full window rect so any part going offscreen gets corrected,
             # not just the move button which may be far from the screen edge.
             _x, _y = self.limit_position(x, y,
@@ -475,7 +555,7 @@ class WindowManipulator(object):
     def _do_force_into_view(self):
         """ Works mostly, but occasionally the window disappears... """
         window = self.get_drag_window()
-        x, y = window.get_position()
+        x, y, _w, _h = get_window_geometry(window)
         _x, _y = self.limit_position(x, y)
         if _x != x or _y != y:
             window.hide()
@@ -486,8 +566,7 @@ class WindowManipulator(object):
         """
         Limit the given window rect to fit on screen.
         """
-        screen = self.get_screen()
-        limits = Rect(0, 0, screen.get_width(), screen.get_height())
+        limits = get_display_rect(self.get_display())
         r = rect.copy()
         if not limits.is_empty():  # LP #1633284
             if r.w > limits.w:
@@ -507,7 +586,7 @@ class WindowManipulator(object):
 
         if not limit_rects:
             if not self._monitor_rects:
-                self._monitor_rects = get_monitor_rects(self.get_screen())
+                self._monitor_rects = get_monitor_rects(self.get_display())
             limit_rects = self._monitor_rects
 
         x, y = limit_window_position(x, y, visible_rect, limit_rects)
@@ -564,21 +643,17 @@ class WindowManipulator(object):
         return None
 
     def _move_resize(self, x, y, w = None, h = None):
-        #print("_move_resize", x, y, w, h)
         window = self.get_drag_window()
-        gdk_win = window.get_window()
         if w is None:
-            # Stop inserting edge move for now. In unity, when
-            # jamming onboard into the lower left corner the keyboard
-            # window disappears (Precise).
-            #self._insert_edge_move(window, x, y)
-            window.move(x, y)
-            #print("_move_resize: move ", x, y, " position ", window.get_position(), " origin ", _win.get_origin(), " root origin ", _win.get_root_origin())
+            if hasattr(window, "move"):
+                window.move(x, y)
+            else:
+                move_window(window, x, y)
         else:
             if hasattr(window, "move_resize"):
-                window.move_resize(x, y, w, h) # keyboard window
+                window.move_resize(x, y, w, h)
             else:
-                gdk_win.move_resize(x, y, w, h) # icon palette
+                move_resize_window(window, x, y, w, h)
 
 
     def _insert_edge_move(self, window, x, y):
@@ -592,24 +667,23 @@ class WindowManipulator(object):
         limits = self.get_screen_limits()
         one_more_x = x
         one_more_y = y
-        pos = window.get_position()
-        size = window.get_size()
+        pos_x, pos_y, width, height = get_window_geometry(window)
 
-        if pos[0] > limits.left() and \
+        if pos_x > limits.left() and \
            x      < limits.left():
             one_more_x = limits.left()
-        if pos[0] + size[0] < limits.right() and \
-           x      + size[0] > limits.right():
+        if pos_x + width < limits.right() and \
+           x      + width > limits.right():
             one_more_x = limits.right()
-        if pos[1] > limits.top() and \
+        if pos_y > limits.top() and \
            y      < limits.top():
             one_more_y = limits.top()
-        if pos[1] + size[1] < limits.bottom() and \
-           y      + size[1] > limits.bottom():
+        if pos_y + height < limits.bottom() and \
+           y      + height > limits.bottom():
             one_more_x = limits.right()
 
         if one_more_x != x or one_more_y != y:
-            window.move(one_more_x, one_more_y)
+            move_window(window, one_more_x, one_more_y)
 
 
 class Orientation:
@@ -621,11 +695,11 @@ class Orientation:
 
 class WindowRectTracker:
     """
-    Keeps track of the window rectangle when moving/resizing.
-    Gtk only updates the position and size asynchrounously on
-    configure events and hidden windows return invalid values.
-    Auto-show et al need valid values from get_position and
-    get_size at all times.
+    Keep valid window geometry across asynchronous native surface updates.
+
+    GTK4 has no toplevel position API. On X11, native helpers provide root
+    coordinates; the shadow rectangle remains authoritative while hidden or
+    before the first native surface is available.
     """
     def __init__(self):
         self._window_rect = None
@@ -637,71 +711,60 @@ class WindowRectTracker:
         pass
 
     def update_window_rect(self):
-        """
-        Call this on configure event, the only time when
-        get_position, get_size, etc. can be trusted.
-        """
-        visible = self.is_visible()
-        if visible:
-            pos  = Gtk.Window.get_position(self)
-            size = Gtk.Window.get_size(self)
-            origin = self.get_window().get_origin()
-            if len(origin) == 3:   # What is the first parameter for? Gdk bug?
-                origin = origin[1:]
+        """ Update the shadow rectangle after a native layout change. """
+        if self.is_visible():
+            x, y, w, h = get_window_geometry(self)
+            pos = self._apply_window_scaling_factor((x, y))
 
-            if _logger.isEnabledFor(logging.DEBUG):
-                _logger.debug("update_window_rect1: pos {}, size {}, origin {}"
-                         .format(pos, size, origin))
-            pos = self._apply_window_scaling_factor(pos)
-
-            self._window_rect = Rect.from_position_size(pos, size)
-            self._origin = origin
-            self._client_offset = (origin[0] - pos[0], origin[1] - pos[1])
+            self._window_rect = Rect(pos[0], pos[1], w, h)
+            self._origin = (x, y)
+            self._client_offset = (x - pos[0], y - pos[1])
             self._screen_orientation = self.get_screen_orientation()
 
             if _logger.isEnabledFor(logging.DEBUG):
-                _logger.debug("update_window_rect2: pos {}, client_offset {}, "
-                              "screen_orientation {}"
-                              .format(pos,
-                                      self._client_offset,
-                                      self._screen_orientation))
+                _logger.debug("update_window_rect: rect {}, origin {}"
+                              .format(self._window_rect, self._origin))
+
+    def _update_shadow_rect(self, x, y, w, h):
+        if self._window_rect is None:
+            old_x, old_y, old_w, old_h = get_window_geometry(self)
+        else:
+            old_x, old_y, old_w, old_h = tuple(self._window_rect)
+        self._window_rect = Rect(x if x is not None else old_x,
+                                 y if y is not None else old_y,
+                                 w if w is not None else old_w,
+                                 h if h is not None else old_h)
+        self._origin = self._window_rect.left_top()
 
     def move(self, x, y):
-        Gtk.Window.move(self, x, y)
+        self._update_shadow_rect(x, y, None, None)
+        move_window(self, x, y)
 
     def resize(self, w, h):
-        Gtk.Window.resize(self, w, h)
+        self._update_shadow_rect(None, None, w, h)
+        resize_window(self, w, h)
 
     def move_resize(self, x, y, w, h):
-        win = self.get_window()
-        if win:
-            win.move_resize(x, y, w, h)
+        self._update_shadow_rect(x, y, w, h)
+        move_resize_window(self, x, y, w, h)
 
     def get_position(self):
         if self._window_rect is None:
-            pos = Gtk.Window.get_position(self)
-            pos = self._apply_window_scaling_factor(pos)
-        else:
-            pos = self._window_rect.get_position()
-        return pos
+            x, y, _w, _h = get_window_geometry(self)
+            return self._apply_window_scaling_factor((x, y))
+        return self._window_rect.get_position()
 
     def get_size(self):
         if self._window_rect is None:
-            return Gtk.Window.get_size(self)
-        else:
-            return self._window_rect.get_size()
+            _x, _y, w, h = get_window_geometry(self)
+            return w, h
+        return self._window_rect.get_size()
 
     def get_origin(self):
         if self._origin is None:
-            win = self.get_window()
-            if win:
-                origin = win.get_origin()
-                if len(origin) == 3:   # What is the first parameter for? Gdk bug?
-                    origin = origin[1:]
-                return origin
-            return 0
-        else:
-            return self._origin
+            x, y, _w, _h = get_window_geometry(self)
+            return x, y
+        return self._origin
 
     def get_client_offset(self):
         return self._client_offset
@@ -713,41 +776,30 @@ class WindowRectTracker:
         return self._override_redirect
 
     def set_override_redirect(self, value):
-        self._override_redirect = value
-        self.get_window().set_override_redirect(True)
+        self._override_redirect = bool(value)
+        xid = get_native_xid(self)
+        if xid:
+            _get_osk_util().set_override_redirect(xid,
+                                                  self._override_redirect)
 
     def get_scale_factor(self):
-        gdk_win = self.get_window()
-        if gdk_win:
-            try:
-                return gdk_win.get_scale_factor()
-            except AttributeError:  # from Gdk 3.10
-                pass
-        return None
+        return Gtk.Widget.get_scale_factor(self)
 
     def _apply_window_scaling_factor(self, values):
-        """
-        Gdk doesn't scale position of override redirect windows (Trusty)
-        """
+        """ Keep the legacy override-redirect X11 scaling compensation. """
         if self._override_redirect:
             scale = self.get_scale_factor()
-            if not scale is None:
+            if scale:
                 scale = 1.0 / scale
                 values = (values[0] * scale, values[1] * scale)
         return values
 
     def get_screen_orientation(self):
-        """
-        Current orientation of the screen (tablet rotation).
-        Only the aspect ratio is taken into account at this time.
-        This appears to cover more cases than looking at monitor rotation,
-        in particular with multi-monitor screens.
-        """
-        screen = self.get_screen()
-        if screen.get_width() >= screen.get_height():
+        """ Determine tablet orientation from the logical display bounds. """
+        rect = get_display_rect(self.get_display())
+        if rect.w >= rect.h:
             return Orientation.LANDSCAPE
-        else:
-            return Orientation.PORTRAIT
+        return Orientation.PORTRAIT
 
 
 class WindowRectPersist(WindowRectTracker):
@@ -759,27 +811,27 @@ class WindowRectPersist(WindowRectTracker):
         self._screen_orientation = None
         self._save_position_timer = Timer()
 
-        # init detection of screen "rotation"
-        screen = self.get_screen()
-        screen.connect('size-changed', self.on_screen_size_changed)
+        # Monitor layout changes include rotation and hot-plugging in GTK4.
+        self._monitors = self.get_display().get_monitors()
+        self._monitors_handler = self._monitors.connect(
+            "items-changed", self.on_screen_size_changed)
 
     def cleanup(self):
         self._save_position_timer.finish()
+        if self._monitors and self._monitors_handler:
+            self._monitors.disconnect(self._monitors_handler)
+            self._monitors_handler = None
 
     def is_visible(self):
         """ This is overloaded in KbdWindow """
         return Gtk.Window.get_visible(self)
 
-    def on_screen_size_changed(self, screen):
-        """ detect screen rotation (tablets)"""
+    def on_screen_size_changed(self, *_args):
+        """ Detect monitor rotation and layout changes. """
+        # Give the native display and window manager time to settle.
+        Timer(1.5, self.on_screen_size_changed_delayed)
 
-        # Give the screen time to settle, the window manager
-        # may block the move to previously invalid positions and
-        # when docked, the slide animation may be drowned out by all
-        # the action in other processes.
-        Timer(1.5, self.on_screen_size_changed_delayed, screen)
-
-    def on_screen_size_changed_delayed(self, screen):
+    def on_screen_size_changed_delayed(self):
         self.restore_window_rect()
 
     def restore_window_rect(self, startup = False):
@@ -884,11 +936,9 @@ def set_unity_property(window):
     Since onboard started detecting dash itself this isn't really needed
     for unity anymore. Leave it anyway, it may come in handy in the future.
     """
-    gdk_win = window.get_window()
-    if gdk_win:
-        if hasattr(gdk_win, "get_xid"):  # not on wayland
-            xid = gdk_win.get_xid()
-            osk.Util().set_x_property(xid, "ONSCREEN_KEYBOARD", 1)
+    xid = get_native_xid(window)
+    if xid:
+        _get_osk_util().set_x_property(xid, "ONSCREEN_KEYBOARD", 1)
 
 
 class DwellProgress(object):
@@ -1000,83 +1050,75 @@ def limit_window_position(x, y, always_visible_rect, limit_rects = None):
 
     return x, y
 
-def get_monitor_rects(screen):
-    """
-    Screen limits, one rect per monitor. Monitors may have
-    different sizes and arbitrary relative positions.
-    """
+def get_monitor_rects(display=None):
+    """ Return logical geometry for every monitor of a GdkDisplay. """
+    if display is None:
+        display = Gdk.Display.get_default()
+    elif not hasattr(display, "get_monitors") and \
+            hasattr(display, "get_display"):
+        display = display.get_display()
+
     rects = []
-    if screen:
-        for i in range(screen.get_n_monitors()):
-            r = screen.get_monitor_geometry(i)
-            rects.append(Rect(r.x, r.y, r.width, r.height))
-    else:
-        rootwin = Gdk.get_default_root_window()
-        r = Rect.from_position_size(rootwin.get_position(),
-                                (rootwin.get_width(), rootwin.get_height()))
-        rects.append(r)
+    if display:
+        monitors = display.get_monitors()
+        for i in range(monitors.get_n_items()):
+            geometry = monitors.get_item(i).get_geometry()
+            rects.append(Rect(geometry.x, geometry.y,
+                              geometry.width, geometry.height))
     return rects
 
-def canvas_to_root_window_rect(window, rect):
-    """
-    Convert rect in canvas coordinates to root window coordinates.
-    """
-    gdk_win = window.get_window()
-    if gdk_win:
-        x0, y0 = gdk_win.get_root_coords(rect.x, rect.y)
-        x1, y1 = gdk_win.get_root_coords(rect.x + rect.w,
-                                         rect.y + rect.h)
-        rect = Rect.from_extents(x0, y0, x1, y1)
-    else:
-        rect = Rect()
 
-    return rect
+def canvas_to_root_window_rect(window, rect):
+    """ Convert a rectangle in widget coordinates to root coordinates. """
+    x, y, _w, _h = get_window_geometry(window)
+    return Rect(rect.x + x, rect.y + y, rect.w, rect.h)
+
 
 def canvas_to_root_window_point(window, point):
-    """
-    Convert point in canvas coordinates to root window coordinates.
-    """
-    gdk_win = window.get_window()
-    if gdk_win:
-        point = gdk_win.get_root_coords(*point)
-    else:
-        point = (0, 0)
-    return point
+    """ Convert a point in widget coordinates to root coordinates. """
+    x, y, _w, _h = get_window_geometry(window)
+    return point[0] + x, point[1] + y
+
 
 def get_monitor_dimensions(window):
-    """ Geometry and physical size of the monitor at window. """
-    gdk_win = window.get_window()
-    screen = window.get_screen()
-    if gdk_win and screen:
-        monitor = screen.get_monitor_at_window(gdk_win)
-        r = screen.get_monitor_geometry(monitor)
-        size = (r.width, r.height)
-        size_mm = (screen.get_monitor_width_mm(monitor),
-                   screen.get_monitor_height_mm(monitor))
+    """ Return logical and physical dimensions of the current monitor. """
+    display = window.get_display()
+    surface = window.get_surface()
+    monitor = None
+    if display and surface:
+        monitor = display.get_monitor_at_surface(surface)
+    elif display and display.get_monitors().get_n_items():
+        monitor = display.get_monitors().get_item(0)
 
-        # Nexus7 simulation
-        device = None       # keep this at None
-        # device = 1
-        if device == 0:     # dimension unavailable
-            size_mm = 0, 0
-        elif device == 1:     # Nexus 7, as it should report
-            size = 1280, 800
-            size_mm = 150, 94
-
-        # avoid wrong sizes and division by zero
-        if size_mm[0] > 0 and size_mm[1] > 0:
-            dpi_x = size[0] * 25.4 / size_mm[0]
-            dpi_y = size[1] * 25.4 / size_mm[1]
-        else:
-            dpi_x = 0
-            dpi_y = 0
-
-        if dpi_x < 50 or dpi_x > 350 or dpi_y < 50 or dpi_y > 350:
-            size_mm = 0, 0
-
-        return size, size_mm
-    else:
+    if monitor is None:
         return (0, 0), (0, 0)
+
+    geometry = monitor.get_geometry()
+    size = (geometry.width, geometry.height)
+    size_mm = (monitor.get_width_mm(), monitor.get_height_mm())
+
+    # Nexus7 simulation
+    device = None       # keep this at None
+    # device = 1
+    if device == 0:     # dimension unavailable
+        size_mm = 0, 0
+    elif device == 1:   # Nexus 7, as it should report
+        size = 1280, 800
+        size_mm = 150, 94
+
+    # avoid wrong sizes and division by zero
+    if size_mm[0] > 0 and size_mm[1] > 0:
+        dpi_x = size[0] * 25.4 / size_mm[0]
+        dpi_y = size[1] * 25.4 / size_mm[1]
+    else:
+        dpi_x = 0
+        dpi_y = 0
+
+    if dpi_x < 50 or dpi_x > 350 or dpi_y < 50 or dpi_y > 350:
+        size_mm = 0, 0
+
+    return size, size_mm
+
 
 def physical_to_monitor_pixel_size(window, size_mm, fallback_size = (0, 0)):
     """
@@ -1093,14 +1135,30 @@ def physical_to_monitor_pixel_size(window, size_mm, fallback_size = (0, 0)):
         w, h = fallback_size
     return w, h
 
-def show_error_dialog(error_string):
-    """ Show an error dialog """
+def _run_dialog(dialog):
+    """ Run a local response loop for legacy synchronous callers. """
+    loop = GLib.MainLoop()
+    result = [Gtk.ResponseType.NONE]
 
+    def on_response(_dialog, response):
+        result[0] = response
+        loop.quit()
+
+    dialog.connect("response", on_response)
+    dialog.set_modal(True)
+    dialog.present()
+    loop.run()
+    return result[0]
+
+
+def show_error_dialog(error_string):
+    """ Show an error dialog. """
     error_dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR,
-                                  message_format=error_string,
+                                  text=error_string,
                                   buttons=Gtk.ButtonsType.OK)
-    error_dlg.run()
+    _run_dialog(error_dlg)
     error_dlg.destroy()
+
 
 def show_ask_string_dialog(question, parent=None):
     question_dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
@@ -1109,21 +1167,19 @@ def show_ask_string_dialog(question, parent=None):
         question_dialog.set_transient_for(parent)
     question_dialog.set_markup(question)
     entry = Gtk.Entry()
-    entry.connect("activate", lambda event:
-        question_dialog.response(Gtk.ResponseType.OK))
-    question_dialog.get_message_area().add(entry)
-    question_dialog.show_all()
-    response = question_dialog.run()
+    entry.connect("activate", lambda _entry:
+                  question_dialog.response(Gtk.ResponseType.OK))
+    question_dialog.get_message_area().append(entry)
+    entry.show()
+    response = _run_dialog(question_dialog)
     text = entry.get_text() if response == Gtk.ResponseType.OK else None
     question_dialog.destroy()
     return text
 
+
 def show_confirmation_dialog(question, parent=None, center=False, title=None):
-    """
-    Show this dialog to ask confirmation before executing a task.
-    """
+    """ Ask for confirmation before executing a task. """
     if title is None:
-        # Default dialog title: name of the application
         title = _("Onboard")
     dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
                             text=question,
@@ -1132,10 +1188,8 @@ def show_confirmation_dialog(question, parent=None, center=False, title=None):
     if parent:
         dlg.set_transient_for(parent)
 
-    if center:
-        dlg.set_position(Gtk.WindowPosition.CENTER)
-
-    response = dlg.run()
+    # GTK4 centers modal dialogs on their transient parent automatically.
+    response = _run_dialog(dlg)
     dlg.destroy()
     return response == Gtk.ResponseType.YES
 
@@ -1147,24 +1201,23 @@ def show_new_device_dialog(name, config_string, is_pointer, callback):
                                title=_("New Input Device"),
                                text=_("Onboard has detected a new input device"))
     if is_pointer:
-        dialog.set_image(Gtk.Image(icon_name="input-mouse",
-                                   icon_size=Gtk.IconSize.DIALOG))
+        dialog.set_icon_name("input-mouse")
     else:
-        dialog.set_image(Gtk.Image(icon_name="input-keyboard",
-                                   icon_size=Gtk.IconSize.DIALOG))
+        dialog.set_icon_name("input-keyboard")
 
     secondary  = "<i>{}</i>\n\n".format(name)
     secondary += _("Do you want to use this device for keyboard scanning?")
 
-    dialog.format_secondary_markup(secondary)
+    dialog.set_property("secondary-text", secondary)
+    dialog.set_property("secondary-use-markup", True)
 
-    # Translators: cancel button of "New Input Device" dialog. It used to be
-    # stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
+    # Translators: cancel button of "New Input Device" dialog.
     dialog.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
-    dialog.add_button(_("Use device"), Gtk.ResponseType.ACCEPT).grab_default()
+    dialog.add_button(_("Use device"), Gtk.ResponseType.ACCEPT)
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
     dialog.connect("response", _show_new_device_dialog_response,
                    callback, config_string)
-    dialog.show_all()
+    dialog.present()
 
 def _show_new_device_dialog_response(dialog, response, callback, config_string):
     """ Callback for the "New Input Device" dialog. """
@@ -1173,8 +1226,7 @@ def _show_new_device_dialog_response(dialog, response, callback, config_string):
     dialog.destroy()
 
 def gtk_has_resize_grip_support():
-    """ Gtk from 3.14 removes resize grips. """
-    gtk_version = Version(Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION)
-    return gtk_version < Version(3, 14)
+    """ GTK4 uses native resize handles instead of resize grips. """
+    return False
 
 

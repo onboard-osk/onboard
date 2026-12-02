@@ -28,6 +28,7 @@ from __future__ import division, print_function, unicode_literals
 import os
 import sys
 import copy
+import xml.etree.ElementTree as ET
 from subprocess import Popen
 from xml.parsers.expat import ExpatError
 from xml.dom import minidom
@@ -38,7 +39,7 @@ except ImportError:
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository import GObject, Pango, Gdk, Gtk
+from gi.repository import GObject, GLib, Pango, Gdk, Gtk
 
 from Onboard.LayoutLoaderSVG import LayoutLoaderSVG
 from Onboard.SnippetView     import SnippetView
@@ -66,16 +67,59 @@ config = Config()
 ########################
 
 
-def LoadUI(filebase):
+def LoadUI(filebase, signal_handler=None):
+    filename = os.path.join(config.install_dir, filebase + ".ui")
+    root = ET.parse(filename).getroot()
+    signals = []
+    for object_node in root.iter("object"):
+        for signal_node in list(object_node.findall("signal")):
+            signals.append((object_node.get("id"),
+                            signal_node.get("name"),
+                            signal_node.get("handler"),
+                            signal_node.get("after") == "yes"))
+            object_node.remove(signal_node)
+
     builder = Gtk.Builder()
     builder.set_translation_domain(app)
-    builder.add_from_file(os.path.join(config.install_dir, filebase+".ui"))
+    builder.add_from_string(ET.tostring(root, encoding="unicode"))
+
+    if signals and signal_handler is None:
+        raise ValueError("UI '{}' declares signals without a handler".format(
+            filebase))
+    for object_id, signal_name, handler_name, after in signals:
+        widget = builder.get_object(object_id)
+        callback = getattr(signal_handler, handler_name)
+        connect = widget.connect_after if after else widget.connect
+        connect(signal_name, callback)
     return builder
 
 def format_list_item(text, issystem):
     if issystem:
         return "<i>{0}</i>".format(text)
     return text
+
+
+def run_dialog(dialog):
+    """Run a modal dialog in a nested GLib main loop and return its response."""
+    loop = GLib.MainLoop()
+    response = [Gtk.ResponseType.DELETE_EVENT]
+
+    def on_response(_dialog, response_id):
+        response[0] = response_id
+        loop.quit()
+
+    def on_close_request(_dialog):
+        loop.quit()
+        return False
+
+    response_handler = dialog.connect("response", on_response)
+    close_handler = dialog.connect("close-request", on_close_request)
+    dialog.set_modal(True)
+    dialog.present()
+    loop.run()
+    dialog.disconnect(response_handler)
+    dialog.disconnect(close_handler)
+    return response[0]
 
 
 class DialogBuilder(object):
@@ -297,6 +341,7 @@ class Settings(DialogBuilder):
 
 
     def __init__(self, mainwin):
+        self._ui_initialized = False
         self.themes = {}       # cache of theme objects
 
         # Use D-bus main loop by default
@@ -309,7 +354,7 @@ class Settings(DialogBuilder):
         config.init()
 
         # init dialog builder
-        builder = LoadUI("settings")
+        builder = LoadUI("settings", self)
         DialogBuilder.__init__(self, builder)
 
         self.window = builder.get_object("settings_window")
@@ -567,7 +612,7 @@ class Settings(DialogBuilder):
 
         # Snippets
         self.snippet_view = SnippetView()
-        builder.get_object("snippet_scrolled_window").add(self.snippet_view)
+        builder.get_object("snippet_scrolled_window").set_child(self.snippet_view)
 
         # Universal Access
         scanner_enabled = builder.get_object("scanner_enabled")
@@ -604,28 +649,24 @@ class Settings(DialogBuilder):
         if sel:
             sel.select_path(Gtk.TreePath(page))
 
-        # On startup with Gtk 3.14: "Gtk-Message: GtkDialog mapped
-        # without a transient parent. This is discouraged."
-        # Preferences is a top level dialog, we don't have a parent.
-        # No idea how to appease Gtk here.
-        #self.window.set_transient_for(None)
+        self._ui_initialized = True
+        self.window.present()
 
-        self.window.show_all()
-
-        # update after show_all to apply widget visibility
+        # Update after presenting to apply widget visibility.
         self.update_window_widgets()
 
         # disable hover click controls if mousetweaks isn't installed
         frame = builder.get_object("hover_click_frame")
         frame.set_sensitive(bool(config.mousetweaks))
 
-        self.window.set_keep_above(not mainwin)
-
-        self.window.connect("destroy", Gtk.main_quit)
-        builder.connect_signals(self)
+        self._main_loop = GLib.MainLoop()
+        self.window.connect("destroy", self._on_window_destroyed)
 
         _logger.info("Entering mainloop of Onboard-settings")
-        Gtk.main()
+        self._main_loop.run()
+
+    def _on_window_destroyed(self, _widget):
+        self._main_loop.quit()
 
     def on_pages_view_cursor_changed(self, widget):
         sel = widget.get_selection()
@@ -694,6 +735,9 @@ class Settings(DialogBuilder):
         self.wid("touch_feedback_size_label").set_text(s)
 
     def update_window_widgets(self):
+        if not self._ui_initialized:
+            return
+
         force_to_top = config.is_force_to_top()
 
         # general
@@ -839,7 +883,7 @@ class Settings(DialogBuilder):
 
     def on_close_button_clicked(self, widget):
         self.window.destroy()
-        Gtk.main_quit()
+        self._main_loop.quit()
 
     def update_layout_view(self):
         model = self.layout_view.get_model()
@@ -903,7 +947,7 @@ class Settings(DialogBuilder):
                                    buttons=Gtk.ButtonsType.OK)
         dialog.set_markup(markup)
         dialog.set_transient_for(self.window)
-        dialog.run()
+        run_dialog(dialog)
         dialog.destroy()
 
     def _read_layouts(self, path, sort_order=()):
@@ -1505,7 +1549,7 @@ class DockingDialog(DialogBuilder):
     def run(self, parent):
         dialog = self.wid("dialog")
         dialog.set_transient_for(parent)
-        dialog.run()
+        run_dialog(dialog)
         dialog.destroy()
 
     def update_ui(self):
@@ -1522,10 +1566,11 @@ class ThemeDialog(DialogBuilder):
         self.original_theme = theme
         self.theme = copy.deepcopy(theme)
 
-        builder = LoadUI("settings_theme_dialog")
+        builder = LoadUI("settings_theme_dialog", self)
         DialogBuilder.__init__(self, builder)
 
         self.dialog = builder.get_object("customize_theme_dialog")
+        self._main_loop = None
 
         self.theme_notebook = builder.get_object("theme_notebook")
 
@@ -1567,6 +1612,7 @@ class ThemeDialog(DialogBuilder):
             ("scanned", _("Scanned"), {"scanned": True}),
         ]
         self.color_buttons = {}
+        self._color_button_change_blocked = False
         self._color_scheme = None
         self._color_scheme_backups = {}
         self._created_color_scheme_filename = None
@@ -1586,20 +1632,26 @@ class ThemeDialog(DialogBuilder):
         self.dialog.set_transient_for(settings.window)
         self.theme_notebook.set_current_page(ThemeDialog.current_page)
 
-        builder.connect_signals(self)
-
     def run(self):
-        # do response processing ourselves to stop the
-        # revert button from closing the dialog
+        # Do response processing ourselves to stop the revert button from
+        # closing the dialog.
+        self._main_loop = GLib.MainLoop()
+        close_handler = self.dialog.connect("close-request",
+                                            self._on_close_request)
         self.dialog.set_modal(True)
-        self.dialog.show()
-        Gtk.main()
+        self.dialog.present()
+        self._main_loop.run()
+        self.dialog.disconnect(close_handler)
         self.dialog.destroy()
+        self._main_loop = None
         return self.theme
 
+    def _on_close_request(self, _dialog):
+        if self._main_loop is not None:
+            self._main_loop.quit()
+        return False
+
     def on_response(self, dialog, response_id):
-        if response_id == Gtk.ResponseType.DELETE_EVENT:
-            pass
         if response_id == \
             self.dialog.get_response_for_widget(self.revert_button):
 
@@ -1618,7 +1670,8 @@ class ThemeDialog(DialogBuilder):
             self.update_ui()
             return
 
-        Gtk.main_quit()
+        if self._main_loop is not None:
+            self._main_loop.quit()
 
     def update_ui(self):
         self.in_update = True
@@ -1732,12 +1785,10 @@ class ThemeDialog(DialogBuilder):
             label.set_halign(Gtk.Align.START)
             grid.attach(label, 0, row, 1, 1)
             for column, element in enumerate(["fill", "stroke", "label"], 1):
-                button = Gtk.ColorButton()
-                button.set_use_alpha(True)
-                button.set_title(_("{} {} color").format(state_name,
-                                                          headers[column - 1]))
-                button.connect("color-set", self.on_key_color_set,
-                               element, state_id)
+                title = _("{} {} color").format(state_name,
+                                                headers[column - 1])
+                button = self._new_color_button(
+                    title, self.on_key_color_set, element, state_id)
                 grid.attach(button, column, row, 1, 1)
                 self.color_buttons[(element, state_id)] = button
 
@@ -1745,13 +1796,27 @@ class ThemeDialog(DialogBuilder):
         label = Gtk.Label(label=_("Background"))
         label.set_halign(Gtk.Align.START)
         grid.attach(label, 0, row, 1, 1)
-        button = Gtk.ColorButton()
-        button.set_use_alpha(True)
-        button.set_title(_("Keyboard background color"))
-        button.connect("color-set", self.on_background_color_set)
+        button = self._new_color_button(_("Keyboard background color"),
+                                        self.on_background_color_set)
         grid.attach(button, 1, row, 1, 1)
         self.color_buttons[("background", "normal")] = button
-        grid.show_all()
+
+    @staticmethod
+    def _new_color_button(title, callback, *args):
+        if hasattr(Gtk, "ColorDialogButton"):
+            dialog = Gtk.ColorDialog(title=title, with_alpha=True)
+            button = Gtk.ColorDialogButton(dialog=dialog)
+            button.connect("notify::rgba",
+                           lambda widget, _pspec: callback(widget, *args))
+        else:
+            # Gtk.ColorDialogButton was added in GTK 4.10. Keep GTK 4.0
+            # installations working with the deprecated GTK4 color button.
+            button = Gtk.ColorButton()
+            button.set_title(title)
+            button.set_use_alpha(True)
+            button.connect("color-set",
+                           lambda widget: callback(widget, *args))
+        return button
 
     def _load_color_scheme(self):
         filename = self.theme.get_color_scheme_filename()
@@ -1772,7 +1837,11 @@ class ThemeDialog(DialogBuilder):
     def _set_color_button_rgba(self, button, rgba):
         color = Gdk.RGBA()
         color.red, color.green, color.blue, color.alpha = rgba
-        button.set_rgba(color)
+        self._color_button_change_blocked = True
+        try:
+            button.set_rgba(color)
+        finally:
+            self._color_button_change_blocked = False
 
     def _update_color_buttons(self):
         if not self._color_scheme:
@@ -1884,7 +1953,6 @@ class ThemeDialog(DialogBuilder):
             widget = Gtk.DrawingArea()
             context = widget.create_pango_context()
             font_families = context.list_families()
-            widget.destroy()
 
         families = [(font.get_name(), font.get_name()) \
                     for font in font_families]
@@ -1938,9 +2006,7 @@ class ThemeDialog(DialogBuilder):
                   _("Condensed"), "condensed"],
                 ]
         for checked, name, id in items:
-            it = liststore.append((checked, name, id))
-            if id == "":
-                treeview.set_active_iter(it)
+            liststore.append((checked, name, id))
 
     def update_superkey_labelList(self):
         # block premature signals when calling model.clear()
@@ -2002,7 +2068,7 @@ class ThemeDialog(DialogBuilder):
         self.update_sensivity()
 
     def on_key_color_set(self, button, element, state_id):
-        if not self._color_scheme:
+        if self._color_button_change_blocked or not self._color_scheme:
             return
         color = button.get_rgba()
         rgba = [color.red, color.green, color.blue, color.alpha]
@@ -2014,7 +2080,7 @@ class ThemeDialog(DialogBuilder):
         self._apply_color_scheme()
 
     def on_background_color_set(self, button):
-        if not self._color_scheme:
+        if self._color_button_change_blocked or not self._color_scheme:
             return
         color = button.get_rgba()
         rgba = [color.red, color.green, color.blue, color.alpha]
@@ -2164,11 +2230,12 @@ class ScannerDialog(DialogBuilder):
     def run(self, parent):
         dialog = self.wid("dialog")
         dialog.set_transient_for(parent)
-        dialog.run()
-        dialog.destroy()
-
-        config.scanner.disconnect_notifications()
-        self.device_manager = None
+        try:
+            run_dialog(dialog)
+        finally:
+            dialog.destroy()
+            config.scanner.disconnect_notifications()
+            self.device_manager = None
 
     def init_scan_modes(self):
         combo = self.wid("scan_mode_combo")
@@ -2416,13 +2483,8 @@ class CellRendererMapping(Gtk.CellRendererText):
         self.pointer_mode = True
 
         self._edit_widget = None
-        self._grab_widget = None
-        self._grab_pointer = None
-        self._grab_keyboard = None
+        self._edit_dialog = None
         self._path = None
-        self._bp_id = 0
-        self._kp_id = 0
-        self._se_id = 0
         self._sizing_label = None
 
         self._update_text_props()
@@ -2463,132 +2525,133 @@ class CellRendererMapping(Gtk.CellRendererText):
 
         self.set_property("text", text)
 
-    def _on_edit_widget_unrealize(self, widget):
-        Gtk.device_grab_remove(self._grab_widget, self._grab_pointer)
-
-        time = Gtk.get_current_event_time()
-        self._grab_pointer.ungrab(time)
-        self._grab_keyboard.ungrab(time)
-
     def _editing_done(self):
-        self._grab_widget.handler_disconnect(self._bp_id)
-        self._grab_widget.handler_disconnect(self._kp_id)
-        self._grab_widget.handler_disconnect(self._se_id)
-        self._edit_widget.editing_done()
-        self._edit_widget.remove_widget()
+        dialog = self._edit_dialog
+        self._edit_dialog = None
+        self._edit_widget = None
+        if dialog is not None:
+            dialog.destroy()
 
-    def _on_button_press(self, widget, event):
+    def _on_edit_dialog_close(self, _dialog):
+        self._edit_dialog = None
+        self._edit_widget = None
+        return False
+
+    def _on_button_press(self, gesture, _n_press, _x, _y):
+        path = self._path
+        pointer_mode = self.pointer_mode
+        button = gesture.get_current_button()
         self._editing_done()
 
-        if self.pointer_mode:
-            self.emit("mapping-edited",
-                      self._path, event.button, self.pointer_mode)
+        if pointer_mode and button:
+            self.emit("mapping-edited", path, button, pointer_mode)
         return True
 
-    def _on_key_press(self, widget, event):
+    def _on_key_press(self, _controller, keyval, _keycode, _state):
+        path = self._path
+        pointer_mode = self.pointer_mode
+        value = Gdk.keyval_to_lower(keyval)
         self._editing_done()
-
-        value = Gdk.keyval_to_lower(event.keyval)
 
         if value == Gdk.KEY_BackSpace:
-            self.emit("mapping-cleared", self._path, self.pointer_mode)
+            self.emit("mapping-cleared", path, pointer_mode)
         elif value == Gdk.KEY_Escape:
             pass
-        else:
-            if not self.pointer_mode:
-                self.emit("mapping-edited",
-                          self._path, value, self.pointer_mode)
+        elif not pointer_mode:
+            self.emit("mapping-edited", path, value, pointer_mode)
         return True
 
-    def _on_scroll_event(self, widget, event):
-        self._editing_done()
+    def _on_scroll_event(self, _controller, dx, dy):
+        if not dx and not dy:
+            return True
 
-        if self.pointer_mode:
-            # mouse buttons 4 - 7 are delivered as scroll-events
-            button = 4 + event.direction
-            self.emit("mapping-edited",
-                      self._path, button, self.pointer_mode)
+        # Mouse buttons 4 - 7 are delivered as scroll events.
+        if abs(dy) >= abs(dx) and dy:
+            button = 4 if dy < 0 else 5
+        elif dx:
+            button = 6 if dx < 0 else 7
+        else:
+            return True
+
+        path = self._path
+        pointer_mode = self.pointer_mode
+        self._editing_done()
+        if pointer_mode:
+            self.emit("mapping-edited", path, button, pointer_mode)
         return True
 
     def do_get_preferred_width(self, widget):
         if self._sizing_label is None:
             self._sizing_label = Gtk.Label(label=_("Press a button..."))
 
-        return self._sizing_label.get_preferred_width()
+        minimum, natural, _min_baseline, _nat_baseline = \
+            self._sizing_label.measure(Gtk.Orientation.HORIZONTAL, -1)
+        return minimum, natural
 
     def do_start_editing(self, event, widget, path, bg_area, cell_area, state):
-        if not event: # else SEGFAULT when pressing a keyboard key twice
-            return
-
-        time = event.get_time()
-        device = event.get_device()
-        if device.get_source() == Gdk.InputSource.KEYBOARD:
-            keyboard = device
-            pointer = device.get_associated_device()
-        else:
-            pointer = device
-            keyboard = device.get_associated_device()
-
-        if keyboard.grab(widget.get_window(),
-                         Gdk.GrabOwnership.WINDOW, False,
-                         Gdk.EventMask.KEY_PRESS_MASK,
-                         None, time) != Gdk.GrabStatus.SUCCESS:
-            return
-
-        if pointer.grab(widget.get_window(),
-                        Gdk.GrabOwnership.WINDOW, False,
-                        Gdk.EventMask.BUTTON_PRESS_MASK,
-                        None, time) != Gdk.GrabStatus.SUCCESS:
-            keyboard.ungrab(time)
-            return
-
-        Gtk.device_grab_add(widget, pointer, True)
-
+        # GTK4 has no Gdk device grabs. A transient modal dialog captures the
+        # next button/key without taking input away from other applications.
+        self._editing_done()
         self._path = path
-        self._grab_pointer = pointer
-        self._grab_keyboard = keyboard
-        self._grab_widget = widget
-        self._bp_id = widget.connect("button-press-event", self._on_button_press)
-        self._kp_id = widget.connect("key-press-event", self._on_key_press)
-        self._se_id = widget.connect("scroll-event", self._on_scroll_event)
 
-        style = widget.get_style_context()
-        bg = style.get_background_color(Gtk.StateFlags.SELECTED)
-        fg = style.get_color(Gtk.StateFlags.SELECTED)
-
-        if self.pointer_mode:
-            text = _("Press a button...")
-        else:
-            text = _("Press a key...")
+        text = _("Press a button...") if self.pointer_mode \
+               else _("Press a key...")
+        dialog = Gtk.Dialog(title=text, modal=True)
+        root = widget.get_root()
+        if isinstance(root, Gtk.Window):
+            dialog.set_transient_for(root)
+        dialog.connect("close-request", self._on_edit_dialog_close)
 
         label = Gtk.Label(label=text,
-                          halign=Gtk.Align.START,
+                          halign=Gtk.Align.CENTER,
                           valign=Gtk.Align.CENTER)
-        label.override_color(Gtk.StateFlags.NORMAL, fg)
-
         self._edit_widget = EditableBox(label)
-        self._edit_widget.override_background_color(Gtk.StateFlags.NORMAL, bg)
-        self._edit_widget.connect("unrealize", self._on_edit_widget_unrealize)
-        self._edit_widget.show_all()
+        self._edit_widget.set_margin_start(18)
+        self._edit_widget.set_margin_end(18)
+        self._edit_widget.set_margin_top(18)
+        self._edit_widget.set_margin_bottom(18)
+        dialog.get_content_area().append(self._edit_widget)
 
-        return self._edit_widget
+        click_controller = Gtk.GestureClick()
+        click_controller.set_button(0)
+        click_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click_controller.connect("pressed", self._on_button_press)
+        dialog.add_controller(click_controller)
+
+        key_controller = Gtk.EventControllerKey()
+        key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_controller.connect("key-pressed", self._on_key_press)
+        dialog.add_controller(key_controller)
+
+        scroll_controller = Gtk.EventControllerScroll(
+            flags=Gtk.EventControllerScrollFlags.BOTH_AXES |
+                  Gtk.EventControllerScrollFlags.DISCRETE)
+        scroll_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_controller.connect("scroll", self._on_scroll_event)
+        dialog.add_controller(scroll_controller)
+
+        self._edit_dialog = dialog
+        dialog.present()
+        self._edit_widget.grab_focus()
+        return None
 
 
-class EditableBox(Gtk.EventBox, Gtk.CellEditable):
+class EditableBox(Gtk.Box, Gtk.CellEditable):
     """
-    Container that implements the Gtk.CellEditable interface.
+    Focusable container that implements the Gtk.CellEditable interface.
     """
 
     __gproperties__ = { str('editing-canceled'): (bool, '', '', False,
                                                   GObject.PARAM_READWRITE) }
 
     def __init__(self, child=None):
-        super(EditableBox, self).__init__()
+        super(EditableBox, self).__init__(orientation=Gtk.Orientation.VERTICAL,
+                                          can_focus=True)
 
         self.editing_canceled = False
 
         if child:
-            self.add(child)
+            self.append(child)
 
     def do_get_property(self, prop):
         if prop.name == 'editing-canceled':

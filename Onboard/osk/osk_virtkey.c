@@ -23,13 +23,13 @@
 #include <gdk/gdk.h>
 
 #ifdef GDK_WINDOWING_X11
-#include <gdk/gdkx.h>
+#include <gdk/x11/gdkx.h>
 #include <X11/extensions/XTest.h>
 #include "osk_virtkey_x.h"
 #endif
 
 #ifdef GDK_WINDOWING_WAYLAND
-#include <gdk/gdkwayland.h>
+#include <gdk/wayland/gdkwayland.h>
 #include "osk_virtkey_wayland.h"
 #endif
 
@@ -75,7 +75,12 @@ osk_virtkey_init (OskVirtkey *self, PyObject *args, PyObject *kwds)
     #ifdef GDK_WINDOWING_X11
     if (GDK_IS_X11_DISPLAY (display))
     {
-        self->xdisplay = GDK_DISPLAY_XDISPLAY (display);
+        self->xdisplay = osk_x_get_display ();
+        if (!self->xdisplay)
+        {
+            PyErr_SetString (OSK_EXCEPTION, "failed to open an X11 display");
+            return -1;
+        }
         self->vk = virtkey_x_new();
     }
     else

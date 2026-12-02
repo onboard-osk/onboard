@@ -21,7 +21,11 @@
 import sys
 import subprocess
 
-from gi.repository import Gtk
+from Onboard.Version import require_gi_versions
+require_gi_versions()
+from gi.repository import GLib, Gtk
+
+from Onboard.XEmbed import XEmbedSocket
 
 
 class KeyboardDialog(Gtk.Dialog):
@@ -31,44 +35,56 @@ class KeyboardDialog(Gtk.Dialog):
         super(KeyboardDialog, self).__init__()
 
         self._value = ""
+        self._response = Gtk.ResponseType.NONE
+        self._socket = None
 
-        self.add_button(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL)
-        self.add_button(Gtk.STOCK_OK, Gtk.ResponseType.OK)
-
+        self.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        self.add_button("_OK", Gtk.ResponseType.OK)
         self.set_default_response(Gtk.ResponseType.OK)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-
         entry_box = Gtk.Box()
         self._entry = Gtk.Entry()
         self._entry.set_activates_default(True)
-        entry_box.pack_start(self._entry, True, True, 1)
+        entry_box.append(self._entry)
 
-        button = Gtk.Button("Enter")
+        button = Gtk.Button(label="Enter")
         button.connect("clicked", self._on_done_clicked)
-        entry_box.pack_start(button, False, False, 1)
-        box.pack_start(entry_box, False, False, 1)
+        entry_box.append(button)
+        box.append(entry_box)
 
-        socket = Gtk.Socket()
-        socket.set_size_request(800, 200)
-        box.pack_end(socket, True, True, 1)
-
-        self.get_content_area().add(box)
-
-        xid = self._start_onboard()
-        socket.add_id(xid)
-
-        self.show_all()
+        socket_widget = Gtk.Box()
+        socket_widget.set_size_request(800, 200)
+        box.append(socket_widget)
+        self.get_content_area().append(box)
 
         self.connect("response", self._on_response)
+        self.present()
+        self._socket = XEmbedSocket(socket_widget, 800, 200)
+        xid = self._start_onboard()
+        if xid:
+            self._socket.add_id(xid)
+
+    def run(self):
+        loop = GLib.MainLoop()
+        self.connect("response", lambda _dialog, _response: loop.quit())
+        self.present()
+        loop.run()
+        self.destroy()
+        return self._response
 
     def get_value(self):
         return self._value
 
     def _on_response(self, widget, response):
+        self._response = response
         if response == Gtk.ResponseType.OK:
             self._value = self._entry.get_text()
-        self._onboard.terminate()
+        if self._socket:
+            self._socket.destroy()
+            self._socket = None
+        if self._onboard:
+            self._onboard.terminate()
 
     def _on_done_clicked(self, widget):
         self._value = self._entry.get_text()

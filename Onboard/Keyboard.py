@@ -1911,10 +1911,11 @@ class Keyboard(WordSuggestions):
         Synchronize our keys with externally activated modifiers,
         e.g. by physical keyboards or tools like xte.
         """
-        keymap = Gdk.Keymap.get_default()
-        if keymap:
-            mod_mask = keymap.get_modifier_state()
-            self.set_modifiers(mod_mask)
+        display = Gdk.Display.get_default()
+        seat = display.get_default_seat() if display is not None else None
+        device = seat.get_keyboard() if seat is not None else None
+        if device is not None:
+            self.set_modifiers(device.get_modifier_state())
 
     def set_modifiers(self, mod_mask):
         """

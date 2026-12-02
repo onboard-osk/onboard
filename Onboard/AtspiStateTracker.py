@@ -28,6 +28,7 @@ _logger = logging.getLogger(__name__)
 
 from Onboard.Version   import require_gi_versions
 require_gi_versions()
+from gi.repository import GLib
 try:
     from gi.repository import Atspi
 except ImportError as e:
@@ -796,7 +797,11 @@ class AtspiStateTracker(EventSource):
         Stop listening to AT-SPI event.
         """
         listener = getattr(self, attribute)
-        listener.deregister(event)
+        try:
+            listener.deregister(event)
+        except GLib.Error as ex:
+            _logger.debug("Failed to deregister AT-SPI listener %s: %s",
+                          event, ex)
 
     def freeze(self):
         """

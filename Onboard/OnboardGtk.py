@@ -23,6 +23,8 @@
 
 from __future__ import division, print_function, unicode_literals
 
+import ctypes
+import ctypes.util
 import logging
 _logger = logging.getLogger("OnboardGtk")
 
@@ -33,7 +35,7 @@ import os.path
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository import GLib, Gdk, Gtk
+from gi.repository import GLib, Gdk, GdkX11, Gtk
 
 try:
     import dbus
@@ -78,11 +80,12 @@ class OnboardGtk(object):
 
     def __init__(self):
 
-        # Make sure windows get "onboard", "Onboard" as name and class
-        # For some reason they aren't correctly set when onboard is started
-        # from outside the source directory (Precise).
+        # GTK4 derives the Wayland app_id and the X11 WM_CLASS resource
+        # name from prgname.  Keep this exact value: KWin's window rule and
+        # the GNOME Shell extension both identify the keyboard as "onboard".
         GLib.set_prgname(str(app))
-        Gdk.set_program_class(app[0].upper() + app[1:])
+        self._main_loop = GLib.MainLoop()
+        self._xkb_monitor = None
 
         # no python3-dbus on Fedora17
         bus = None
@@ -170,7 +173,7 @@ class OnboardGtk(object):
             if "gdk_window_thaw_toplevel_updates" not in message:
                 GLib.log_default_handler(domain, level, message, data)
         GLib.log_set_handler("Gdk", GLib.LogLevelFlags.LEVEL_CRITICAL, _gdk_log_handler, None)
-        Gtk.main()
+        self._main_loop.run()
 
         # Shut up error messages on SIGTERM in lightdm:
         # "sys.excepthook is missing, lost sys.stderr"
@@ -298,16 +301,15 @@ class OnboardGtk(object):
         # keep keyboard window and icon palette on top of dash
         self._keep_windows_on_top()
 
-        # connect notifications for keyboard map and group changes
-        self.keymap = Gdk.Keymap.get_default()
-        # map changes
-        self.do_connect(self.keymap, "keys-changed", self.cb_keys_changed)
-        self.do_connect(self.keymap, "state-changed", self.cb_state_changed)
-        # group changes
-        Gdk.event_handler_set(cb_any_event, self)
+        # Connect notifications for keyboard map, group and system setting
+        # changes. GTK4 no longer exposes Gdk.Keymap or a global event hook.
+        self._connect_system_settings()
+        display = Gdk.Display.get_default()
+        if display is not None and isinstance(display, GdkX11.X11Display):
+            self._xkb_monitor = X11KeyboardMonitor(self)
 
-        # Wayland: XkbStateNotify (cb_any_event) and GdkKeymap
-        # "state-changed" are both silent for windows that refuse
+        # Wayland: XkbStateNotify and GDK4 key-state notifications are
+        # silent for windows that refuse
         # keyboard focus -- the wl_keyboard.modifiers event the latter
         # is fed from is delivered per focused surface, and Onboard
         # explicitly opts out of focus (acceptfocus=false via KWin rule
@@ -611,13 +613,29 @@ class OnboardGtk(object):
                         "layout index %d", new_index)
         self._reload_layout_timer.start(.05, self.reload_layout)
 
-    def cb_keys_changed(self, keymap):
+    def _connect_system_settings(self):
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            for name in ("gtk-theme-name", "gtk-xft-dpi",
+                         "gtk-xft-antialias", "gtk-xft-hinting",
+                         "gtk-xft-hintstyle"):
+                self.do_connect(settings, "notify::" + name,
+                                self._on_system_setting_changed)
+
+    def _on_system_setting_changed(self, settings, pspec):
+        self.on_gdk_setting_changed(pspec.name)
+
+    def cb_keys_changed(self, keymap=None):
         """ keyboard map change """
         self.reload_layout_delayed()
 
-    def cb_state_changed(self, keymap):
+    def cb_state_changed(self, mod_mask=None):
         """ keyboard modifier state change """
-        mod_mask = keymap.get_modifier_state()
+        if mod_mask is None:
+            device = self._get_keyboard_device()
+            if device is None:
+                return
+            mod_mask = device.get_modifier_state()
         _logger.debug("keyboard state changed to 0x{:x}" \
                       .format(mod_mask))
         if self._last_mod_mask == mod_mask:
@@ -628,6 +646,14 @@ class OnboardGtk(object):
             self.keyboard.set_modifiers(mod_mask)
 
         self._last_mod_mask = mod_mask
+
+    @staticmethod
+    def _get_keyboard_device():
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        seat = display.get_default_seat()
+        return seat.get_keyboard() if seat is not None else None
 
 
     def cb_vk_timer(self):
@@ -686,7 +712,7 @@ class OnboardGtk(object):
             GLib.timeout_add_seconds(1, self.on_gtk_theme_changed)
 
         elif name in ["gtk-xft-dpi",
-                      "gtk-xft-antialias"
+                      "gtk-xft-antialias",
                       "gtk-xft-hinting",
                       "gtk-xft-hintstyle"]:
             # For some reason the font sizes are still off when running
@@ -843,6 +869,14 @@ class OnboardGtk(object):
 
         config.cleanup()
 
+        if self._xkb_monitor is not None:
+            self._xkb_monitor.stop()
+            self._xkb_monitor = None
+
+        if self.vk_timer:
+            GLib.source_remove(self.vk_timer)
+            self.vk_timer = None
+
         # Drop the KDE Wayland layout-change subscription, if any.
         if self._layout_watcher is not None:
             self._layout_watcher.stop()
@@ -870,7 +904,7 @@ class OnboardGtk(object):
         
         self._window.destroy()
         self._window = None
-        Gtk.main_quit()
+        self._main_loop.quit()
 
 
     def final_cleanup(self):
@@ -983,38 +1017,161 @@ if has_dbus:
                 self._keyboard.auto_show_unlock(self.LOCK_REASON)
 
 
-def cb_any_event(event, onboard):
+class _XkbAnyEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("time", ctypes.c_ulong),
+        ("xkb_type", ctypes.c_int),
+        ("device", ctypes.c_uint),
+    ]
 
-    # Hide bug in Oneiric's GTK3
-    # Suppress ValueError: invalid enum value: 4294967295
-    try:
-        type = event.type
-    except ValueError:
-        type = None
 
-    if 0:  # debug
-        a = [event, event.type]
-        if type == Gdk.EventType.VISIBILITY_NOTIFY:
-            a += [event.state]
-        if type == Gdk.EventType.CONFIGURE:
-            a += [event.x, event.y, event.width, event.height]
-        if type == Gdk.EventType.WINDOW_STATE:
-            a += [event.window_state]
-        if type == Gdk.EventType.UNMAP:
-            a += [event.window, "0x{:x}".format(event.window.get_xid())]
-        print(*a)
+class _XkbStateEvent(ctypes.Structure):
+    _fields_ = _XkbAnyEvent._fields_ + [
+        ("changed", ctypes.c_uint),
+        ("group", ctypes.c_int),
+        ("base_group", ctypes.c_int),
+        ("latched_group", ctypes.c_int),
+        ("locked_group", ctypes.c_int),
+        ("mods", ctypes.c_uint),
+        ("base_mods", ctypes.c_uint),
+        ("latched_mods", ctypes.c_uint),
+        ("locked_mods", ctypes.c_uint),
+        ("compat_state", ctypes.c_int),
+        ("grab_mods", ctypes.c_ubyte),
+        ("compat_grab_mods", ctypes.c_ubyte),
+        ("lookup_mods", ctypes.c_ubyte),
+        ("compat_lookup_mods", ctypes.c_ubyte),
+        ("ptr_buttons", ctypes.c_int),
+        ("keycode", ctypes.c_ubyte),
+        ("event_type", ctypes.c_char),
+        ("req_major", ctypes.c_char),
+        ("req_minor", ctypes.c_char),
+    ]
 
-    # Update layout on keyboard group changes
-    # XkbStateNotify maps to Gdk.EventType.NOTHING
-    # https://bugzilla.gnome.org/show_bug.cgi?id=156948
-    if type == Gdk.EventType.NOTHING:
-        onboard.cb_group_changed()
 
-    # Update the cached pango layout object here or Onboard
-    # doesn't get those settings, i.e. label fonts sizes are off
-    # when font dpi changes.
-    elif type == Gdk.EventType.SETTING:
-        onboard.on_gdk_setting_changed(event.setting.name)
+class X11KeyboardMonitor(object):
+    """
+    Read-only XKB event monitor for GTK4.
 
-    Gtk.main_do_event(event)
+    A separate X11 connection avoids peeking events from GDK's connection.
+    Unlike key events delivered to a focused GtkWindow, XKB notifications
+    arrive regardless of which application currently has keyboard focus.
+    """
 
+    XKB_NEW_KEYBOARD_NOTIFY = 0
+    XKB_MAP_NOTIFY = 1
+    XKB_STATE_NOTIFY = 2
+    XKB_EVENT_MASK = 0x7
+    XKB_USE_CORE_KBD = 0x100
+    XKB_ALL_STATE_COMPONENTS = 0x3fff
+    XKB_GROUP_MASK = 0xf0
+
+    def __init__(self, onboard):
+        self._onboard = onboard
+        self._display = None
+        self._xkb_event_base = ctypes.c_int()
+        self._channel = None
+        self._source_id = 0
+        self._xlib = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        self._set_function_types()
+
+        name = Gdk.Display.get_default().get_name()
+        self._display = self._xlib.XOpenDisplay(name.encode("utf-8"))
+        if not self._display:
+            raise RuntimeError("XOpenDisplay failed for " + name)
+
+        opcode = ctypes.c_int()
+        error_base = ctypes.c_int()
+        major = ctypes.c_int(1)
+        minor = ctypes.c_int(0)
+        if not self._xlib.XkbQueryExtension(
+                self._display, ctypes.byref(opcode),
+                ctypes.byref(self._xkb_event_base), ctypes.byref(error_base),
+                ctypes.byref(major), ctypes.byref(minor)):
+            self.stop()
+            raise RuntimeError("XKB extension unavailable")
+
+        mask = self.XKB_EVENT_MASK
+        if not self._xlib.XkbSelectEvents(
+                self._display, self.XKB_USE_CORE_KBD, mask, mask) or \
+           not self._xlib.XkbSelectEventDetails(
+                self._display, self.XKB_USE_CORE_KBD, self.XKB_STATE_NOTIFY,
+                self.XKB_ALL_STATE_COMPONENTS, self.XKB_ALL_STATE_COMPONENTS):
+            self.stop()
+            raise RuntimeError("selecting XKB events failed")
+        self._xlib.XFlush(self._display)
+
+        fd = self._xlib.XConnectionNumber(self._display)
+        self._channel = GLib.IOChannel.unix_new(fd)
+        self._source_id = GLib.io_add_watch(
+            self._channel, GLib.PRIORITY_DEFAULT,
+            GLib.IOCondition.IN | GLib.IOCondition.HUP |
+            GLib.IOCondition.ERR, self._on_io_ready)
+
+    def _set_function_types(self):
+        xlib = self._xlib
+        xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        xlib.XOpenDisplay.restype = ctypes.c_void_p
+        xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        xlib.XCloseDisplay.restype = ctypes.c_int
+        xlib.XkbQueryExtension.argtypes = [
+            ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 5
+        xlib.XkbQueryExtension.restype = ctypes.c_int
+        xlib.XkbSelectEvents.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+        xlib.XkbSelectEvents.restype = ctypes.c_int
+        xlib.XkbSelectEventDetails.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint,
+            ctypes.c_ulong, ctypes.c_ulong]
+        xlib.XkbSelectEventDetails.restype = ctypes.c_int
+        xlib.XFlush.argtypes = [ctypes.c_void_p]
+        xlib.XFlush.restype = ctypes.c_int
+        xlib.XConnectionNumber.argtypes = [ctypes.c_void_p]
+        xlib.XConnectionNumber.restype = ctypes.c_int
+        xlib.XPending.argtypes = [ctypes.c_void_p]
+        xlib.XPending.restype = ctypes.c_int
+        xlib.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        xlib.XNextEvent.restype = ctypes.c_int
+
+    def stop(self):
+        if self._source_id:
+            GLib.source_remove(self._source_id)
+            self._source_id = 0
+        self._channel = None
+        if self._display:
+            self._xlib.XCloseDisplay(self._display)
+            self._display = None
+
+    def _on_io_ready(self, channel, condition):
+        if condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
+            self.stop()
+            return GLib.SOURCE_REMOVE
+
+        # XEvent is a union padded to 24 longs. Reading only the common
+        # prefix and XkbStateNotify fields keeps the monitor independent
+        # of private GDK4 structures.
+        event_buffer = ctypes.c_long * 24
+        while self._display and self._xlib.XPending(self._display):
+            event = event_buffer()
+            self._xlib.XNextEvent(self._display, ctypes.byref(event))
+            address = ctypes.addressof(event)
+            header = _XkbAnyEvent.from_address(address)
+            if header.type != self._xkb_event_base.value:
+                continue
+
+            if header.xkb_type in (self.XKB_NEW_KEYBOARD_NOTIFY,
+                                   self.XKB_MAP_NOTIFY):
+                self._onboard.cb_keys_changed()
+            elif header.xkb_type == self.XKB_STATE_NOTIFY:
+                state = _XkbStateEvent.from_address(address)
+                if state.changed & self.XKB_GROUP_MASK:
+                    self._onboard.cb_group_changed()
+                mod_mask = (state.mods | state.base_mods |
+                            state.latched_mods | state.locked_mods) & 0xff
+                self._onboard.cb_state_changed(mod_mask)
+
+        return GLib.SOURCE_CONTINUE

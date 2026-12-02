@@ -226,10 +226,27 @@ class LayoutView:
         pass
 
     def process_updates(self):
-        """ Draw now, synchronously. """
-        window = self.get_window()
-        if window:
-            window.process_updates(True)
+        """ Request an immediate render of pending GTK4 draw updates.
+
+        GTK4 renders through the frame clock and no longer exposes
+        GdkWindow.process_updates(). Queueing both the widget and its native
+        surface is the closest native replacement; the next frame-clock tick
+        performs the actual draw.
+        """
+        self.queue_draw()
+        native = self.get_native()
+        surface = native.get_surface() if native else None
+        if surface:
+            surface.queue_render()
+
+    def queue_draw_area(self, _x, _y, _width, _height):
+        """ Invalidate a damaged canvas rectangle.
+
+        GTK4 widgets expose only full-widget invalidation. Keep this method as
+        the LayoutView/TouchHandles interface and let the renderer's cairo clip
+        retain the optimization where possible.
+        """
+        self.queue_draw()
 
     def render(self, context):
         """ Pre-render key surfaces for instant initial drawing. """
@@ -265,10 +282,7 @@ class LayoutView:
         return (lod == LOD.FULL) and \
                (not self._starting_up or self._keys_pre_rendered)
 
-    def draw(self, widget, cr):
-        if not Gtk.cairo_should_draw_window(cr, widget.get_window()):
-            return
-
+    def draw(self, cr):
         layout = self.get_layout()
         if not layout:
             return
@@ -785,11 +799,10 @@ class LayoutView:
         # TouchInput isn't used for anything other than full client areas
         # yet, so in principle this shouldn't be a problem.
 
-        toplevel = self.get_toplevel()
-        if toplevel:
-            topwin = toplevel.get_window()
-            if topwin:
-                return topwin.get_xid()
+        native = self.get_native()
+        surface = native.get_surface() if native else None
+        if surface and hasattr(surface, "get_xid"):
+            return surface.get_xid()
         return 0
 
 

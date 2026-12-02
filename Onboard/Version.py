@@ -21,9 +21,9 @@ import gi
 
 
 def require_gi_versions():
-    gi.require_version('Gtk', '3.0')
-    gi.require_version('Gdk', '3.0')
-    gi.require_version('GdkX11', '3.0')
+    gi.require_version('Gtk', '4.0')
+    gi.require_version('Gdk', '4.0')
+    gi.require_version('GdkX11', '4.0')
     gi.require_version('Pango', '1.0')
     gi.require_version('PangoCairo', '1.0')
 
@@ -33,14 +33,9 @@ def require_gi_versions():
     except ValueError:
         pass
 
-    # AyatanaAppIndicator3 is not required
+    # The GLib-only indicator implementation does not pull GTK3 into Onboard.
     try:
-        gi.require_version('AyatanaAppIndicator3', '0.1')
-    except ValueError:
-        pass
-
-    try:
-        gi.require_version('AppIndicator3', '0.1')
+        gi.require_version('AyatanaAppIndicatorGLib', '2.0')
     except ValueError:
         pass
 

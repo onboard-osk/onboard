@@ -20,7 +20,6 @@
 
 #include "osk_module.h"
 
-#include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 
 typedef struct {
@@ -44,12 +43,18 @@ osk_struts_dealloc (OskStruts *struts)
 static PyObject *
 osk_struts_set (PyObject *self, PyObject *args)
 {
-    Display *dpy = GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
+    Display *dpy = osk_x_get_display ();
     unsigned long  xid;
     unsigned long  struts[12] = { 0, };
     PyObject      *obj, *seq, **items;
     int            i;
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dpy);
+    OskXErrorTrap trap;
+
+    if (!dpy)
+    {
+        PyErr_SetString (OSK_EXCEPTION, "not an X display");
+        return NULL;
+    }
 
     if (!PyArg_ParseTuple (args, "kO", &xid, &obj))
         return NULL;
@@ -87,7 +92,7 @@ osk_struts_set (PyObject *self, PyObject *args)
 
     Py_DECREF (seq);
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dpy);
 
     XChangeProperty (dpy, xid,
                      XInternAtom (dpy, "_NET_WM_STRUT", False),
@@ -99,7 +104,7 @@ osk_struts_set (PyObject *self, PyObject *args)
                      XA_CARDINAL, 32, PropModeReplace,
                      (unsigned char *) &struts, 12);
 
-    gdk_x11_display_error_trap_pop_ignored (gdk_display);
+    osk_x_error_trap_pop_ignored (&trap);
 
     Py_RETURN_NONE;
 }
@@ -107,20 +112,25 @@ osk_struts_set (PyObject *self, PyObject *args)
 static PyObject *
 osk_struts_clear (PyObject *self, PyObject *args)
 {
-    Display *dpy =GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (dpy);
+    Display *dpy = osk_x_get_display ();
+    OskXErrorTrap trap;
     unsigned long xid;
 
+    if (!dpy)
+    {
+        PyErr_SetString (OSK_EXCEPTION, "not an X display");
+        return NULL;
+    }
 
     if (!PyArg_ParseTuple (args, "k", &xid))
         return NULL;
 
-    gdk_x11_display_error_trap_push (gdk_display);
+    osk_x_error_trap_push (&trap, dpy);
 
     XDeleteProperty (dpy, xid, XInternAtom (dpy, "_NET_WM_STRUT", False));
     XDeleteProperty (dpy, xid, XInternAtom (dpy, "_NET_WM_STRUT_PARTIAL", False));
 
-    gdk_x11_display_error_trap_pop_ignored (gdk_display);
+    osk_x_error_trap_pop_ignored (&trap);
     Py_RETURN_NONE;
 }
 
