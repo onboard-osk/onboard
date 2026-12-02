@@ -140,6 +140,7 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         self.drawing_area.add_controller(motion)
 
         self.connect("realize", self._on_realize_event)
+        self.connect("map", self._on_map_event)
 
         # default coordinates of the iconpalette on the screen
         self.set_min_window_size(self.MINIMUM_SIZE, self.MINIMUM_SIZE)
@@ -216,6 +217,14 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         self._set_native_hint("set_window_type_hint",
                               self._get_window_type_hint())
         self.restore_window_rect(True)
+
+    def _on_map_event(self, user_data):
+        # GTK4 rewrites WM_HINTS while mapping; re-apply the input hint
+        # so the palette never takes keyboard focus.
+        if WaylandUtils.is_wayland():
+            return
+        self._set_native_hint("set_accept_focus", False)
+        self._set_native_hint("set_above", True)
 
     def _set_native_hint(self, method, *args):
         """Apply an X11-only window hint through Onboard's native helper."""

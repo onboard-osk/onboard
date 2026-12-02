@@ -920,7 +920,14 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             self._desktop_switch_count += 1
 
     def _on_map_event(self, user_data):
-        pass
+        # GTK4 rewrites WM_HINTS while mapping the surface, which would
+        # overwrite the input hint applied at realize time. Re-apply it so
+        # the keyboard never takes keyboard focus away from the target
+        # application.
+        if self._is_layer_shell or WaylandUtils.is_wayland():
+            return
+        self._set_native_hint("set_accept_focus", False)
+        self._set_native_hint("set_above", True)
 
     def _on_unmap_event(self, user_data):
         # Turn off struts in case this unmap is in response to
