@@ -31,6 +31,7 @@ import copy
 from subprocess import Popen
 from xml.parsers.expat import ExpatError
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 try:
     import dbus.mainloop.glib
 except ImportError:
@@ -923,7 +924,7 @@ class Settings(DialogBuilder):
         if filename and os.path.exists(filename):
             file_object = open_utf8(filename)
             try:
-                dom_node = minidom.parse(file_object).documentElement
+                dom_node = safe_minidom.parse(file_object).documentElement
 
                 class LayoutInfo: pass
                 li = LayoutInfo()

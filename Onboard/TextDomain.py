@@ -114,13 +114,14 @@ class TextDomain:
         # filename
         >>> import tempfile
         >>> from os.path import abspath, dirname, join
-        >>> def touch(fn):
-        ...     with open(fn, mode="w") as f: n = f.write("")
+        >>> def touch(base, name):
+        ...     import pathlib
+        ...     (pathlib.Path(base) / name).write_text("")
         >>> td = tempfile.TemporaryDirectory(prefix="test_onboard _")
         >>> dir = td.name
 
-        >>> touch(join(dir, "onboard-defaults.conf.example"))
-        >>> touch(join(dir, "onboard-defaults.conf.example.another"))
+        >>> touch(dir, "onboard-defaults.conf.example")
+        >>> touch(dir, "onboard-defaults.conf.example.another")
         >>>
         >>> d.get_auto_separator("/etc")
         '/'
@@ -137,8 +138,7 @@ class TextDomain:
         >>> import tempfile
         >>> td = tempfile.TemporaryDirectory(prefix="test onboard _")
         >>> dir = td.name
-        >>> fn = os.path.join(dir, "onboard-defaults.conf.example")
-        >>> touch(fn)
+        >>> touch(dir, "onboard-defaults.conf.example")
         >>> d.get_auto_separator(join(dir, "onboard-defaults"))
         '.'
 
@@ -179,8 +179,11 @@ class TextDomain:
         >>> dir = td.name
         >>> fn1 = os.path.join(dir, "file")
         >>> fn2 = os.path.join(dir, "file with many spaces")
-        >>> with open(fn1, mode="w") as f: n = f.write("")
-        >>> with open(fn2, mode="w") as f: n = f.write("")
+        >>> import pathlib
+        >>> (pathlib.Path(fn1)).write_text("")
+        0
+        >>> (pathlib.Path(fn2)).write_text("")
+        0
 
         # simple file in dir with spaces must return as filename
         >>> strings = re.split(r'(\s+)', fn1)
@@ -845,13 +848,14 @@ class PartialURLParser:
         # local files
         >>> import tempfile
         >>> from os.path import abspath, dirname, join
-        >>> def touch(fn):
-        ...     with open(fn, mode="w") as f: n = f.write("")
+        >>> def touch(base, name):
+        ...     import pathlib
+        ...     (pathlib.Path(base) / name).write_text("")
         >>> td = tempfile.TemporaryDirectory(prefix="test onboard _")
         >>> dir = td.name
 
-        >>> touch(join(dir, "onboard-defaults.conf.example"))
-        >>> touch(join(dir, "onboard-defaults.conf.example.another"))
+        >>> touch(dir, "onboard-defaults.conf.example")
+        >>> touch(dir, "onboard-defaults.conf.example.another")
         >>>
         >>> import glob
         >>> #glob.glob(dir+"/**")

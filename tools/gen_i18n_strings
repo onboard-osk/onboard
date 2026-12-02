@@ -28,6 +28,7 @@ import optparse
 import collections
 from xml.parsers.expat import ExpatError
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 
 
 class ErrorExit(Exception): pass
@@ -106,7 +107,7 @@ raise Exception("This module should not be executed.  It should only be"
 
         try:
             with open(filename, encoding="UTF-8") as f:
-                dom_node = minidom.parse(f).documentElement
+                dom_node = safe_minidom.parse(f).documentElement
 
                 # keyboard tags (should be only one)
                 for node in [dom_node] + \

@@ -625,6 +625,7 @@ DistUtilsExtra.auto.setup(
     url = 'https://github.com/dr-ni/onboard',
     license = 'GPL-3+',
     description = 'Simple On-screen Keyboard',
+    install_requires = ['defusedxml'],
 
     packages = ['Onboard', 'Onboard.pypredict'],
     data_files = [('share/glib-2.0/schemas', glob.glob('data/*.gschema.xml')),

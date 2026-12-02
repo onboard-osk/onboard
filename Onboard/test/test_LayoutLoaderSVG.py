@@ -189,6 +189,7 @@ class TestLayoutLoaderSVG(unittest.TestCase):
 
     @staticmethod
     def _write_to_file(fn, contents):
-        with open(fn, mode="w", encoding="UTF-8") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w", encoding="UTF-8") as f:
             f.write(contents)
 
