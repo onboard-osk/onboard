@@ -281,20 +281,28 @@ class KeySynthAtspi(KeySynthVirtkey):
     def __init__(self, keyboard, vk):
         super(KeySynthAtspi, self).__init__(keyboard, vk)
 
-    def press_keycode(self, keycode):
+    def _atspi_ready(self):
         if "Atspi" not in globals():
-            return
+            return False
+        # libatspi aborts the process when the accessibility bus is
+        # unreachable; fall back to virtkey instead.
+        from Onboard.AtspiStateTracker import atspi_bus_available
+        return atspi_bus_available()
+
+    def press_keycode(self, keycode):
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).press_keycode(keycode)
         self._delay_keypress()
         Atspi.generate_keyboard_event(keycode, "", Atspi.KeySynthType.PRESS)
 
     def release_keycode(self, keycode):
-        if "Atspi" not in globals():
-            return
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).release_keycode(keycode)
         Atspi.generate_keyboard_event(keycode, "", Atspi.KeySynthType.RELEASE)
 
     def press_key_string(self, string):
-        if "Atspi" not in globals():
-            return
+        if not self._atspi_ready():
+            return super(KeySynthAtspi, self).press_key_string(string)
         Atspi.generate_keyboard_event(0, string, Atspi.KeySynthType.STRING)
 
 
