@@ -497,10 +497,12 @@ class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
     def _on_destroy_event(self, user_data):
         self.cleanup()
 
-    def on_enter_notify(self, controller, x, y):
+    # Called both by the GTK4 motion controller (controller, x, y) and by
+    # InputEventSource (widget, event); accept either signature.
+    def on_enter_notify(self, controller, x=None, y=None):
         self.stop_close_timer()
 
-    def on_leave_notify(self, controller):
+    def on_leave_notify(self, controller, *args):
         self.start_close_timer()
 
     def on_input_sequence_begin(self, sequence):

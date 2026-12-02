@@ -50,9 +50,37 @@ def _get_osk_util():
     return _osk_util
 
 
+def _get_widget_surface(widget):
+    """
+    Return the GdkSurface backing a widget.
+
+    Gtk.Window implements Gtk.Native directly, plain widgets (e.g. the
+    KeyboardWidget/LayoutView drawing areas) only expose the nearest native
+    ancestor through Gtk.Widget.get_native(). Using get_surface() blindly
+    made every popup/dwell/touch-handle coordinate conversion raise
+    AttributeError.
+    """
+    get_surface = getattr(widget, "get_surface", None)
+    if get_surface is not None:
+        return get_surface()
+    get_native = getattr(widget, "get_native", None)
+    if get_native is not None:
+        native = get_native()
+        if native is not None:
+            return native.get_surface()
+    return None
+
+
+def _get_scale_factor(widget):
+    try:
+        return int(widget.get_scale_factor()) or 1
+    except (AttributeError, TypeError, ValueError):
+        return 1
+
+
 def get_native_xid(window):
     """ Return the X11 window ID for a realized GTK4 window. """
-    surface = window.get_surface()
+    surface = _get_widget_surface(window)
     if surface and hasattr(surface, "get_xid"):
         return surface.get_xid()
     return None
@@ -60,8 +88,14 @@ def get_native_xid(window):
 
 def _apply_pending_geometry(window, *_args):
     rect = getattr(window, "_onboard_pending_geometry", None)
-    if rect is not None and get_native_xid(window):
-        _get_osk_util().move_resize(window.get_surface().get_xid(), *rect)
+    if rect is not None:
+        xid = get_native_xid(window)
+        if xid:
+            scale = _get_scale_factor(window)
+            x, y, w, h = rect
+            _get_osk_util().move_resize(
+                xid, int(round(x * scale)), int(round(y * scale)),
+                max(1, int(round(w * scale))), max(1, int(round(h * scale))))
 
 
 def _remember_geometry(window, x, y, w, h):
@@ -72,10 +106,22 @@ def _remember_geometry(window, x, y, w, h):
 
 
 def get_window_geometry(window):
-    """ Return root coordinates and the native size of a GTK4 window. """
+    """
+    Return root coordinates and the size of a GTK4 window.
+
+    The values are in GTK logical pixels. X11 reports device pixels, so the
+    scale factor is applied at the X boundary here and in move_resize_window.
+    """
     xid = get_native_xid(window)
     if xid:
-        return _get_osk_util().get_window_geometry(xid)
+        x, y, w, h = _get_osk_util().get_window_geometry(xid)
+        scale = _get_scale_factor(window)
+        if scale != 1:
+            x = int(round(x / scale))
+            y = int(round(y / scale))
+            w = int(round(w / scale))
+            h = int(round(h / scale))
+        return x, y, w, h
 
     rect = getattr(window, "_onboard_pending_geometry", None)
     if rect is not None:
@@ -99,7 +145,10 @@ def move_resize_window(window, x, y, w, h):
     window.set_default_size(w, h)
     xid = get_native_xid(window)
     if xid:
-        _get_osk_util().move_resize(xid, int(x), int(y), w, h)
+        scale = _get_scale_factor(window)
+        _get_osk_util().move_resize(
+            xid, int(round(x * scale)), int(round(y * scale)),
+            max(1, int(round(w * scale))), max(1, int(round(h * scale))))
 
 
 def move_window(window, x, y):
@@ -786,12 +835,7 @@ class WindowRectTracker:
         return Gtk.Widget.get_scale_factor(self)
 
     def _apply_window_scaling_factor(self, values):
-        """ Keep the legacy override-redirect X11 scaling compensation. """
-        if self._override_redirect:
-            scale = self.get_scale_factor()
-            if scale:
-                scale = 1.0 / scale
-                values = (values[0] * scale, values[1] * scale)
+        """ Compatibility hook; geometry is normalized to logical pixels. """
         return values
 
     def get_screen_orientation(self):
@@ -1082,8 +1126,11 @@ def canvas_to_root_window_point(window, point):
 
 def get_monitor_dimensions(window):
     """ Return logical and physical dimensions of the current monitor. """
-    display = window.get_display()
-    surface = window.get_surface()
+    display = getattr(window, "get_display", lambda: None)()
+    if display is None:
+        from gi.repository import Gdk
+        display = Gdk.Display.get_default()
+    surface = _get_widget_surface(window)
     monitor = None
     if display and surface:
         monitor = display.get_monitor_at_surface(surface)

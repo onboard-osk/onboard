@@ -251,7 +251,8 @@ class Extension_osk(Extension):
                                "-Werror=declaration-after-statement",
                                ] + (["-Wlogical-op"] if platform.system() == "Linux" else []),
 
-                           **pkgconfig('gtk4-x11', 'x11', 'xi', 'xtst', 'xkbfile',
+                           **pkgconfig('gtk4-x11', 'x11', 'xext', 'xi', 'xtst',
+                                       'xkbfile',
                                        'wayland-client', 'xkbcommon',
                                        'dconf', 'libcanberra', 'hunspell',
                                        'libudev')

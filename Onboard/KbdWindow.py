@@ -289,6 +289,14 @@ class KbdWindowBase:
                 _logger.warning("osk.Util.%s failed: %s", method, e)
             return False
 
+    def reset_monitor_workarea(self):
+        """Monitor workarea cache; KbdWindow adds the docking rebuild."""
+        self._monitor_workarea = {}
+
+    def update_docking_monitor(self):
+        """Docking is only implemented in KbdWindow; keep base callbacks safe."""
+        return False
+
     def _on_display_items_changed(self, model, position, removed, added):
         self._connect_monitors()
         self.reset_monitor_workarea()
@@ -391,7 +399,7 @@ class KbdWindowBase:
         composited = bool(display and display.is_composited())
         self.supports_alpha = supports_rgba and \
             (composited or
-             config.launched_by == config.LAUNCHER_UNITY_GREETER)
+             config.launched_by == config.LAUNCHER_ARCTICA_GREETER)
 
         self.keyboard_widget.supports_alpha = self.supports_alpha
 
@@ -1592,6 +1600,11 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             if not enable:
                 WaylandUtils.set_exclusive_zone(self, 0)
                 WaylandUtils.clear_anchors(self)
+                if not config.is_docking_enabled():
+                    # Back to the floating keyboard: keep the same
+                    # bottom/left/right anchoring used at startup, otherwise
+                    # the surface stays unanchored and cannot be moved.
+                    WaylandUtils.set_anchor_bottom(self, expand=True)
                 self._current_struts = None
                 return
             rect = self.get_dock_rect()
@@ -1599,8 +1612,9 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
                 WaylandUtils.set_anchor_bottom(self, expand=expand)
             else:     # Top
                 WaylandUtils.set_anchor_top(self, expand=expand)
-            scale = config.window_scaling_factor or 1.0
-            WaylandUtils.set_exclusive_zone(self, int(rect.h * scale))
+            # gtk-layer-shell's exclusive zone is in surface-local (logical)
+            # units, the same units as rect.h; do not scale it.
+            WaylandUtils.set_exclusive_zone(self, max(1, int(round(rect.h))))
             self._current_struts = ("layer-shell", rect.h, edge, expand)
             return
 
@@ -1807,15 +1821,19 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             return self.get_rootwin_rect()
         monitor_index = min(max(0, int(monitor_index)), len(monitors) - 1)
         monitor = monitors[monitor_index]
-        # GTK4 removed Gdk.Monitor.get_workarea(). X11 workarea is exposed
-        # by the native helper (which also handles strut feedback). Keep a
-        # geometry fallback so docking remains usable on other backends.
-        try:
-            area = self._osk_util.get_monitor_workarea(monitor_index)
-        except AttributeError:
-            g = monitor.get_geometry()
-            area = (g.x, g.y, g.width, g.height)
-        return Rect(*area)
+        # Gdk.Monitor.get_workarea() was removed in GTK4, but the X11
+        # backend's monitor object still implements it and returns the
+        # _NET_WORKAREA-adjusted rectangle in logical pixels. Fall back to
+        # the full monitor geometry on compositors without workareas.
+        get_workarea = getattr(monitor, "get_workarea", None)
+        if get_workarea is not None:
+            try:
+                wa = get_workarea()
+                return Rect(wa.x, wa.y, wa.width, wa.height)
+            except (AttributeError, TypeError):
+                pass
+        g = monitor.get_geometry()
+        return Rect(g.x, g.y, g.width, g.height)
 
     @staticmethod
     def get_rootwin_rect():
@@ -1871,6 +1889,15 @@ class KbdPlugWindow(KbdWindowBase, WindowRectTracker, Gtk.Window):
             raise RuntimeError(
                 "XEmbed mode requires an X11 GdkSurface in GTK4; "
                 "the current display has no native X11 window")
+        # Gtk.Plug used to set _XEMBED_INFO implicitly; without it hosts
+        # (arctica-greeter, gnome-screensaver) don't treat the window as an
+        # XEmbed client. The XEMBED message/focus half is handled by the
+        # embedder helper.
+        try:
+            from Onboard.XEmbed import set_xembed_info
+            set_xembed_info(self.get_id(), True)
+        except Exception as e:
+            _logger.warning("Could not set _XEMBED_INFO: %s", e)
         self.present()
 
     def _on_configure_event(self, widget=None, event=None):

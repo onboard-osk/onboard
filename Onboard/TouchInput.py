@@ -357,6 +357,7 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
         EventSource.emit(self, "button-release", adapted)
 
     def _on_gtk_stylus_down(self, gesture, x, y):
+        self._stylus_active = True
         adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_PRESS,
                                       (x, y), gesture.get_current_button() or 1)
         self._on_button_press_event(self, adapted)
@@ -367,6 +368,7 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
         self._on_motion_event(self, adapted)
 
     def _on_gtk_stylus_up(self, gesture, x, y):
+        self._stylus_active = False
         adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_RELEASE,
                                       (x, y), gesture.get_current_button() or 1)
         self._on_button_release_event(self, adapted)
@@ -389,9 +391,17 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
         self._on_leave_notify(self, adapted)
 
     def _on_gtk_motion(self, controller, x, y):
-        # GestureDrag owns pressed pointer/stylus motion and touch sequences.
-        # Only dispatch unpressed motion here to avoid duplicate key updates.
-        if controller.get_current_event_state() & BUTTON123_MASK:
+        # Keep pressed pointer motion flowing: there is no Gtk.GestureDrag in
+        # the GTK4 controller set, and drag-selection/window dragging depend
+        # on it. Stylus motion is delivered by GestureStylus; skip the
+        # duplicate from EventControllerMotion while a pen is down.
+        if self._stylus_active:
+            return
+        # When XInput is available it already delivers pressed motion and
+        # the root-pointer grab; dispatching it again here would feed every
+        # drag motion twice.
+        if self._device_manager is not None and \
+           controller.get_current_event_state() & BUTTON123_MASK:
             return
         adapted = self._new_gtk_event(controller, Gdk.EventType.MOTION_NOTIFY,
                                       (x, y))
@@ -703,6 +713,7 @@ class TouchInput(InputEventSource):
 
         self._last_event_was_touch = False
         self._last_sequence_time = 0
+        self._stylus_active = False
 
         self._gesture = NO_GESTURE
         self._gesture_begin_point = (0, 0)

@@ -704,6 +704,11 @@ class Settings(DialogBuilder):
         config.modeless_gksu = widget.get_active()
 
     def on_xembed_onboard_toggled(self, widget):
+        # LoadUI() connects .ui signals immediately, so set_active() during
+        # __init__ would otherwise rewrite embedded-keyboard-command without
+        # any user interaction.
+        if not self._ui_initialized:
+            return
         config.enable_gss_embedding(widget.get_active())
 
     def on_show_tooltips_toggled(self, widget):

@@ -1126,7 +1126,8 @@ class Keyboard(WordSuggestions):
                 self._active_layer_ids[parent_layer_id] = layer_id
 
     def is_first_layer_active(self, parent_layer_id=None):
-        return self.is_first_layer_id(self._active_layer_ids, parent_layer_id)
+        return self.is_first_layer_id(self.get_active_layer_id(parent_layer_id),
+                                      parent_layer_id)
 
     def _init_active_layers(self):
         """
@@ -1897,7 +1898,7 @@ class Keyboard(WordSuggestions):
         """
         Activate the first layer if key allows it.
         """
-        if not self.is_first_layer_active() != 0 and \
+        if not self.is_first_layer_active() and \
            not self._layer_locked:
 
             unlatch = key.can_unlatch_layer()
@@ -2217,7 +2218,7 @@ class Keyboard(WordSuggestions):
 
             # Unity-greeter gets return stuck on login again in Zesty.
             # -> sent key-down/key-up on release
-            if config.launched_by == config.LAUNCHER_UNITY_GREETER:
+            if config.launched_by == config.LAUNCHER_ARCTICA_GREETER:
                 action = KeyCommon.DELAYED_STROKE_ACTION
 
         return action

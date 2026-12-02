@@ -21,8 +21,6 @@ from __future__ import division, print_function, unicode_literals
 
 import sys
 import copy
-import ctypes
-import ctypes.util
 
 from Onboard.Version        import require_gi_versions
 require_gi_versions()
@@ -37,54 +35,25 @@ import logging
 _logger = logging.getLogger(__name__)
 
 
+_osk_util = None
+
+
 def get_root_pointer():
     """
-    Poll the X11 root pointer without GDK3's removed root-window API.
+    Poll the X11 root pointer through the native helper.
 
     Returns (x, y, modifier/button state), or None on non-X11 displays. X11
     button bits have the same values as Gdk.ModifierType.BUTTON[123]_MASK.
-    This intentionally uses GTK's existing Display connection.
+    The previous ctypes implementation passed GdkX11's xlib.Display wrapper
+    to XQueryPointer and raised ArgumentError on every call.
     """
-    display = Gdk.Display.get_default()
-    if display is None or not hasattr(display, "get_xdisplay"):
+    global _osk_util
+    try:
+        if _osk_util is None:
+            _osk_util = osk.Util()
+        return _osk_util.get_root_pointer()
+    except (AttributeError, RuntimeError, OSError):
         return None
-
-    global _x11
-    if _x11 is None:
-        library = ctypes.util.find_library("X11")
-        if not library:
-            return None
-        _x11 = ctypes.CDLL(library)
-        _x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-        _x11.XDefaultRootWindow.restype = ctypes.c_ulong
-        _x11.XQueryPointer.argtypes = [
-            ctypes.c_void_p, ctypes.c_ulong,
-            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
-            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(ctypes.c_uint)]
-        _x11.XQueryPointer.restype = ctypes.c_int
-
-    root_return = ctypes.c_ulong()
-    child_return = ctypes.c_ulong()
-    root_x = ctypes.c_int()
-    root_y = ctypes.c_int()
-    win_x = ctypes.c_int()
-    win_y = ctypes.c_int()
-    mask = ctypes.c_uint()
-    root = _x11.XDefaultRootWindow(display.get_xdisplay())
-    if not _x11.XQueryPointer(display.get_xdisplay(), root,
-                              ctypes.byref(root_return),
-                              ctypes.byref(child_return),
-                              ctypes.byref(root_x), ctypes.byref(root_y),
-                              ctypes.byref(win_x), ctypes.byref(win_y),
-                              ctypes.byref(mask)):
-        return None
-    return root_x.value, root_y.value, mask.value
-
-
-_x11 = None
-
 
 class XIEventType:
     """ enum of XInput events """

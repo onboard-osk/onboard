@@ -141,7 +141,10 @@ class Config(ConfigObject):
     # launched by ...
     (LAUNCHER_NONE,
      LAUNCHER_GSS,
-     LAUNCHER_UNITY_GREETER) = range(3)
+     LAUNCHER_ARCTICA_GREETER) = range(3)
+    # 1.4.4 renamed the Unity greeter to Arctica; keep the old name as an
+    # alias so existing callers keep working.
+    LAUNCHER_UNITY_GREETER = LAUNCHER_ARCTICA_GREETER
 
     # extension of layout files
     LAYOUT_FILE_EXTENSION = ".onboard"
@@ -332,12 +335,12 @@ class Config(ConfigObject):
                 if options.launched_by == "gnome-screensaver":
                     self.launched_by = self.LAUNCHER_GSS
                 elif options.launched_by == "unity-greeter":
-                    self.launched_by = self.LAUNCHER_UNITY_GREETER
+                    self.launched_by = self.LAUNCHER_ARCTICA_GREETER
             else:
                 if Process.was_launched_by("gnome-screensaver"):
                     self.launched_by = self.LAUNCHER_GSS
                 elif "UNITY_GREETER_DBUS_NAME" in os.environ:
-                    self.launched_by = self.LAUNCHER_UNITY_GREETER
+                    self.launched_by = self.LAUNCHER_ARCTICA_GREETER
 
         self.is_running_from_source = self._is_running_from_source()
         if self.is_running_from_source:
@@ -697,7 +700,7 @@ class Config(ConfigObject):
 
         # unity greeter (very optional)
         self.unity_greeter = None
-        if self.launched_by == self.LAUNCHER_UNITY_GREETER:
+        if self.launched_by == self.LAUNCHER_ARCTICA_GREETER:
             try:
                 self.unity_greeter = ConfigUnityGreeter(self)
                 self.children.append(self.unity_greeter)
@@ -1412,7 +1415,7 @@ class Config(ConfigObject):
 
         # Starting with Vivid's unity greeter try to get the filename
         # from the greeter's schema.
-        if self.launched_by == self.LAUNCHER_UNITY_GREETER:
+        if self.launched_by == self.LAUNCHER_ARCTICA_GREETER:
             fn = self._get_desktop_background_filename_from_schema(
                      "com.canonical.unity-greeter", "background")
 

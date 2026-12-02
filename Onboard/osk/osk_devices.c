@@ -423,6 +423,10 @@ osk_devices_call_event_handler_device (OskDevices *dev,
                                        int         source_id
 )
 {
+    /* This runs from a raw GLib source without the GIL; keep the whole
+     * handler (including Py_DECREF) protected like the downstream
+     * Ensure-Python-GIL-handling-in-event-handlers.patch does. */
+    PyGILState_STATE gstate = PyGILState_Ensure ();
     OskDeviceEvent *ev = new_device_event();
     if (ev)
     {
@@ -436,6 +440,7 @@ osk_devices_call_event_handler_device (OskDevices *dev,
 
         Py_DECREF(ev);
     }
+    PyGILState_Release (gstate);
 }
 
 static void
@@ -455,6 +460,7 @@ osk_devices_call_event_handler_pointer (OskDevices  *dev,
                                         unsigned int time
 )
 {
+    PyGILState_STATE gstate = PyGILState_Ensure ();
     OskDeviceEvent *ev = new_device_event();
     if (ev)
     {
@@ -477,6 +483,7 @@ osk_devices_call_event_handler_pointer (OskDevices  *dev,
 
         Py_DECREF(ev);
     }
+    PyGILState_Release (gstate);
 }
 
 static void
@@ -489,6 +496,7 @@ osk_devices_call_event_handler_key (OskDevices *dev,
                                     int         keyval
 )
 {
+    PyGILState_STATE gstate = PyGILState_Ensure ();
     OskDeviceEvent *ev = new_device_event();
     if (ev)
     {
@@ -504,6 +512,7 @@ osk_devices_call_event_handler_key (OskDevices *dev,
 
         Py_DECREF(ev);
     }
+    PyGILState_Release (gstate);
 }
 
 static int

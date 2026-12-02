@@ -287,7 +287,7 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
             gesture, Gdk.EventType.BUTTON_PRESS, (x, y), button)
 
         if event.event and event.event.triggers_context_menu():
-            self._menu.popup(event.button, event.get_time())
+            self._menu.popup(event.button, event.get_time(), parent=self)
             return
 
         if button == Gdk.BUTTON_PRIMARY:

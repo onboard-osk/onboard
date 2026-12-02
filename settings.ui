@@ -321,7 +321,7 @@
       </row>
       <row>
         <col id="0">2</col>
-        <col id="1">Appsettings.ui (Unity, KDE)</col>
+        <col id="1">AppIndicator (Unity, KDE)</col>
       </row>
     </data>
   </object>

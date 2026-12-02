@@ -46,7 +46,10 @@ indicator functionality.
 from __future__ import division, print_function, unicode_literals
 
 import os
+import signal
 import subprocess
+import sys
+import time
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
@@ -62,6 +65,83 @@ _logger = logging.getLogger("Indicator")
 
 from Onboard.Config import Config
 config = Config()
+
+# libayatana-appindicator-glib exports the menu and the action group on the
+# same D-Bus object and requires every menu item action to live in the
+# "indicator." namespace (see app_indicator_set_menu()'s documentation). The
+# GSimpleActionGroup itself keeps the bare action names ("show", ...), which
+# is also what set_secondary_activate_target() looks up.
+ACTION_PREFIX = "indicator."
+ACTION_GROUP_PREFIX = ACTION_PREFIX[:-1]
+
+_appindicator_usable = None
+
+
+def appindicator_usable():
+    """
+    Check whether AyatanaAppIndicatorGlib can be instantiated at all.
+
+    Some builds of libayatana-appindicator-glib reference their D-Bus
+    introspection XML through a hardcoded build-time path and abort the
+    whole process from C (g_error) when that file is missing. Python cannot
+    catch that, so instantiate the indicator once in a throwaway child
+    process and remember whether it survived.
+    """
+    global _appindicator_usable
+
+    if _appindicator_usable is not None:
+        return _appindicator_usable
+
+    _appindicator_usable = False
+
+    code = (
+        "import gi\n"
+        "gi.require_version('AyatanaAppIndicatorGlib', '2.0')\n"
+        "from gi.repository import AyatanaAppIndicatorGlib as A\n"
+        "ind = A.Indicator.new('onboard-indicator-probe', 'onboard',\n"
+        "                      A.IndicatorCategory.APPLICATION_STATUS)\n"
+        "ind.set_status(A.IndicatorStatus.PASSIVE)\n"
+    )
+
+    try:
+        null_fd = os.open(os.devnull, os.O_RDWR)
+        pid = os.fork()
+        if pid == 0:                      # pragma: no cover - child
+            try:
+                os.dup2(null_fd, 1)
+                os.dup2(null_fd, 2)
+                os.execve(sys.executable,
+                          [sys.executable, "-c", code],
+                          dict(os.environ))
+            finally:
+                os._exit(127)
+
+        # Never block startup forever if the probe child gets stuck in
+        # D-Bus/library initialization.
+        status = None
+        deadline = time.time() + 5.0
+        while True:
+            wpid, wstatus = os.waitpid(pid, os.WNOHANG)
+            if wpid == pid:
+                status = wstatus
+                break
+            if time.time() >= deadline:   # pragma: no cover - stuck library
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                break
+            time.sleep(0.05)
+        os.close(null_fd)
+        _appindicator_usable = bool(
+            status is not None and os.WIFEXITED(status) and
+            os.WEXITSTATUS(status) == 0)
+    except Exception:
+        _appindicator_usable = False
+
+    if not _appindicator_usable:
+        _logger.info("AyatanaAppIndicatorGlib probe failed; using the GTK4 "
+                     "popover fallback for the status icon")
+
+    return _appindicator_usable
 
 
 class ContextMenu(GObject.GObject):
@@ -138,34 +218,41 @@ class ContextMenu(GObject.GObject):
 
         section = Gio.Menu()
         self._show_item = Gio.MenuItem.new(self._show_label,
-                                           "onboard.show")
+                                           ACTION_PREFIX + "show")
         section.append_item(self._show_item)
 
         if not config.lockdown.disable_preferences:
             # Translators: label of a menu item. It used to be stock item
             # STOCK_PREFERENCES until Gtk 3.10 deprecated those.
-            section.append(_("_Preferences"), "onboard.settings")
+            section.append(_("_Preferences"), ACTION_PREFIX + "settings")
         menu.append_section(None, section)
 
         section = Gio.Menu()
-        section.append(_("_Help"), "onboard.help")
+        section.append(_("_Help"), ACTION_PREFIX + "help")
 
         if not config.lockdown.disable_quit:
             # Translators: label of a menu item. It used to be stock item
             # STOCK_QUIT until Gtk 3.10 deprecated those.
-            section.append(_("_Quit"), "onboard.quit")
+            section.append(_("_Quit"), ACTION_PREFIX + "quit")
         menu.append_section(None, section)
 
     def popup(self, button=3, activate_time=0, data=None,
-              menu_position_func=None):
+              menu_position_func=None, parent=None):
         """
         Show the menu at the pointer.
 
         On the D-Bus path the StatusNotifierItem host pops the menu up by
-        itself; this entry point is only meaningful for the GTK4-native
-        fallback, where it opens the PopoverMenu.
+        itself. For GTK4-native callers (icon palette right-click, fallback
+        backend) a PopoverMenu is created on demand and anchored to the
+        widget passed in *parent*.
         """
         popover = getattr(self, "_popover", None)
+        if popover is None and parent is not None:
+            popover = Gtk.PopoverMenu.new_from_model(self._menu)
+            popover.set_parent(parent)
+            parent.insert_action_group(ACTION_GROUP_PREFIX, self.actions)
+            self._popover = popover
+
         if popover is not None:
             self.update_items()
             popover.popup()
@@ -395,10 +482,11 @@ class _SniActivateFilter:
             if message.get_member() != "Activate":
                 return message
             # Only react to our own indicator's object path. The library
-            # registers /org/ayatana/notification/item/<id> (and legacy
-            # /StatusNotifierItem on some versions); match on the suffix.
+            # exports it at /org/ayatana/appindicator/<id>; older builds used
+            # /org/ayatana/notification/item/<id> or /StatusNotifierItem.
             path = message.get_path() or ""
-            if "notification/item" not in path and \
+            if "ayatana/appindicator/" not in path and \
+               "notification/item" not in path and \
                not path.endswith("/StatusNotifierItem"):
                 return message
             _logger.debug("SNI Activate received on %s", path)
@@ -468,7 +556,10 @@ class BackendGtkPopover(BackendBase):
     def _attach(self, window):
         self._window = window
         self._popover.set_parent(window)
-        window.insert_action_group("onboard", self._menu.actions)
+        # Insert our action group under the same prefix the menu items use;
+        # libayatana requires "indicator." on the D-Bus side, Gtk.PopoverMenu
+        # resolves the identical names locally.
+        window.insert_action_group(ACTION_GROUP_PREFIX, self._menu.actions)
 
     def set_visible(self, visible):
         if visible and self._window is None:
@@ -503,6 +594,10 @@ class BackendAppIndicator(BackendBase):
         except (ImportError, ValueError) as ex:
             raise RuntimeError(ex)
         self._appindicator_module = AppIndicator
+
+        if not appindicator_usable():
+            raise RuntimeError("AyatanaAppIndicatorGlib cannot be "
+                               "instantiated on this system")
 
         icon_name, icon_theme_path = self._resolve_icon()
 

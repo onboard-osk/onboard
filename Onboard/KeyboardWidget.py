@@ -542,7 +542,7 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
         orientation_co = self.get_kbd_window().get_orientation_config_object()
         keep_aspect = config.is_keep_frame_aspect_ratio_enabled(orientation_co)
         xembedding = config.xid_mode
-        unity_greeter = config.launched_by == config.LAUNCHER_UNITY_GREETER
+        unity_greeter = config.launched_by == config.LAUNCHER_ARCTICA_GREETER
 
         x_align = 0.5
         aspect_change_range = (0, 100)
