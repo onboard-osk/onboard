@@ -559,9 +559,12 @@ class DomainKeyTracked(DomainGenericText):
         return [a.lower() for a in apps if a]
 
     def matches(self, **kwargs):
-        app_name = (kwargs.get("app-name") or "").lower()
-        if not app_name or app_name not in self.get_app_names():
-            return False
+        # Set by CachedAccessible.get_key_tracking_app(), which also
+        # checks the (parent) process for WebKitWebProcess content.
+        if not kwargs.get("key-tracking-app"):
+            app_name = (kwargs.get("app-name") or "").lower()
+            if not app_name or app_name not in self.get_app_names():
+                return False
 
         # Plain GTK widgets (subject line, search entries) have working
         # AT-SPI text; leave those to DomainGenericText.

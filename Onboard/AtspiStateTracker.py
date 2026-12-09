@@ -83,6 +83,7 @@ class CachedAccessible:
         self.get_frame_extents()
         self.is_urlbar()
         self.is_byobu()
+        self.get_key_tracking_app()
         return self._state
 
     # ### Cached, exception-safe accessor functions ###
@@ -466,6 +467,86 @@ class CachedAccessible:
         if state_set is not None:
             return state_set.contains(Atspi.StateType.FOCUSED)
         return False
+
+    # Roles WebKitGTK uses for contenteditable bodies.
+    _KEY_TRACKED_ROLES = None
+
+    def get_key_tracking_app(self):
+        """
+        Name from word-suggestions.key-tracking-apps this accessible
+        belongs to, or "". WebKitGTK content lives in a separate
+        WebKitWebProcess, so the app name, the process name and the
+        parent process name are all checked.
+        """
+        def func():
+            try:
+                apps = [a.lower() for a in
+                        config.word_suggestions.key_tracking_apps if a]
+            except Exception:
+                return ""
+            if not apps:
+                return ""
+
+            names = [self.get_app_name(), self.get_process_name()]
+            pid = self.get_pid()
+            if pid is not None and pid != -1:
+                ppid = Process.get_parent_pid(pid)
+                if ppid:
+                    try:
+                        names.append(Process.get_process_name(ppid))
+                    except OSError:
+                        pass
+
+            for name in names:
+                if name and name.lower() in apps:
+                    return name.lower()
+            return ""
+
+        return self._get_value("key-tracking-app", func, "") or ""
+
+    def is_key_tracked_target(self):
+        """
+        Non-GTK text area of a key-tracking app that doesn't report
+        itself as editable, e.g. Evolution's WebKitGTK mail body
+        (role FILLER, empty state set).
+        """
+        if not config.are_word_suggestions_enabled():
+            return False
+
+        cls = CachedAccessible
+        if cls._KEY_TRACKED_ROLES is None:
+            cls._KEY_TRACKED_ROLES = frozenset([
+                Atspi.Role.FILLER,
+                Atspi.Role.DOCUMENT_WEB,
+                Atspi.Role.DOCUMENT_TEXT,
+                Atspi.Role.SECTION,
+                Atspi.Role.PARAGRAPH,
+                Atspi.Role.ENTRY,
+                Atspi.Role.TEXT])
+
+        role = self.get_role()
+        is_gtk = self.is_toolkit_gtk3()
+        app = self.get_key_tracking_app() \
+            if role in cls._KEY_TRACKED_ROLES and not is_gtk else ""
+        result = bool(app)
+
+        if _logger.isEnabledFor(_logger.LEVEL_ATSPI):
+            pid = self.get_pid()
+            ppid = Process.get_parent_pid(pid) if pid and pid != -1 else None
+            try:
+                parent = Process.get_process_name(ppid) if ppid else None
+            except OSError:
+                parent = None
+            _logger.atspi(
+                "is_key_tracked_target={}: role={} role_ok={} "
+                "attributes={} is_gtk={} app-name={!r} process-name={!r} "
+                "pid={} parent={!r} key-tracking-app={!r} apps={}"
+                .format(result, role, role in cls._KEY_TRACKED_ROLES,
+                        self.get_attributes(), is_gtk,
+                        self.get_app_name(), self.get_process_name(),
+                        pid, parent, app,
+                        list(config.word_suggestions.key_tracking_apps)))
+        return result
 
     def is_editable(self):
         """ Is this an accessible onboard should be shown for? """
@@ -924,7 +1005,8 @@ class AtspiStateTracker(EventSource):
             if focused:
                 self._poll_unity_timer.stop()
 
-                if accessible.is_editable():
+                if accessible.is_editable() or \
+                   accessible.is_key_tracked_target():
                     self._focused_accessible = accessible
                     self._focused_pid = pid
 
@@ -953,7 +1035,10 @@ class AtspiStateTracker(EventSource):
 
         # Has the previously focused accessible lost the focus?
         active_accessible = self._focused_accessible
+        # Key-tracked targets (WebKitGTK bodies) don't report FOCUSED,
+        # they are dropped by the next focus event instead.
         if active_accessible and \
+           not active_accessible.is_key_tracked_target() and \
            not active_accessible.is_focused(True):
 
             # Zesty: Firefox 50+ loses focus of the URL entry after

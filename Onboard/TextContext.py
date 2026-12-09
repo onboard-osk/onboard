@@ -377,6 +377,7 @@ class AtspiTextContext(TextContext):
             accessible.get_interfaces()
             accessible.is_urlbar()
             accessible.get_app_name()
+            accessible.get_key_tracking_app()
             state = accessible.get_state()
         else:
             state = {}

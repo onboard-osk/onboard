@@ -1283,6 +1283,17 @@ class Process:
         return ""
 
     @staticmethod
+    def get_parent_pid(pid):
+        """ Parent process id of pid, or None """
+        try:
+            with open("/proc/%s/stat" % pid) as f:
+                stat = f.read()
+            # comm may contain spaces and parentheses, split after the last ')'
+            return int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    @staticmethod
     def get_launch_process_cmdline():
         """ Checks if this process was launched by <process_name> """
         ppid = os.getppid()
