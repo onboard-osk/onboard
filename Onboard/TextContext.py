@@ -33,7 +33,7 @@ except ImportError as e:
     pass
 
 from Onboard.AtspiStateTracker import AtspiStateTracker, AtspiStateType
-from Onboard.TextDomain        import TextDomains
+from Onboard.TextDomain        import TextDomains, DomainKeyTracked
 from Onboard.TextChanges       import TextChanges, TextSpan
 from Onboard.utils             import KeyCode, unicode_str
 from Onboard.Timer             import Timer
@@ -376,6 +376,7 @@ class AtspiTextContext(TextContext):
             accessible.get_attributes()
             accessible.get_interfaces()
             accessible.is_urlbar()
+            accessible.get_app_name()
             state = accessible.get_state()
         else:
             state = {}
@@ -387,6 +388,11 @@ class AtspiTextContext(TextContext):
         # determine capabilities of this accessible
         self._can_insert_text = \
             self.get_accessible_capabilities(accessible)
+
+        # Key-tracked domains can't verify direct insertions,
+        # always type with key strokes there.
+        if isinstance(self._text_domain, DomainKeyTracked):
+            self._can_insert_text = False
 
         # log accessible info
         if _logger.isEnabledFor(_logger.LEVEL_ATSPI):
@@ -451,6 +457,12 @@ class AtspiTextContext(TextContext):
         # self._handle_key_press(keycode, modifiers)
 
     def on_onboard_typing(self, key, mod_mask):
+        if self._accessible and \
+           self._text_domain.track_onboard_key(key, mod_mask):
+            self._entering_text = True
+            self._text_changed = True
+            self._update_context()
+
         if key.is_text_changing():
             keycode = 0
             if key.is_return():
@@ -461,6 +473,13 @@ class AtspiTextContext(TextContext):
                     keycode = KeyCode.C
 
             self._handle_key_press(keycode, mod_mask)
+
+    def on_key_strokes_sent(self, text=None, key_name=None, count=1):
+        """ Onboard sent key strokes via TextChangerKeyStroke. """
+        if self._accessible and \
+           self._text_domain.track_key_strokes(text, key_name, count):
+            self._text_changed = True
+            self._update_context()
 
     def _handle_key_press(self, keycode, modifiers):
         if self._accessible:

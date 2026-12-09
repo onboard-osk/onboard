@@ -2181,6 +2181,7 @@ class ConfigWordSuggestions(ConfigObject):
                       self.KEY_ID_NEXT_PREDICTIONS,
                       self.KEY_ID_LANGUAGE,
                       self.KEY_ID_HIDE])
+        self.add_key("key-tracking-apps", ["evolution"])
         self.add_key("pause-learning-locked", False)
         self.add_key("learning-behavior-paused", LearningBehavior.NOTHING,
                      enum={"nothing" : LearningBehavior.NOTHING,

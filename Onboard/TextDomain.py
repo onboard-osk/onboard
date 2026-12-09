@@ -22,6 +22,7 @@ from __future__ import division, print_function, unicode_literals
 import os
 import re
 import glob
+import unicodedata
 
 import logging
 
@@ -46,6 +47,7 @@ class TextDomains:
                          DomainTerminal(),
                          DomainURL(),
                          DomainPassword(),
+                         DomainKeyTracked(),
                          DomainGenericText(),
                          DomainNOP()
                         ]
@@ -80,6 +82,8 @@ class TextDomain:
         # WebKitGTK/AT-SPI accessibility-bridge gap, not something we can
         # fix on our side. Tracked upstream as
         # https://bugs.webkit.org/show_bug.cgi?id=319904
+        # DomainKeyTracked forces suggestions there for the apps listed
+        # in word-suggestions.key-tracking-apps.
         return "Text" in kwargs.get("interfaces", [])
 
     def init_domain(self):
@@ -297,6 +301,21 @@ class TextDomain:
     def handle_key_press(self, keycode, mod_mask):
         return True, None  # entering_text, end_of_editing
 
+    def track_onboard_key(self, key, mod_mask):
+        """
+        Onboard is about to send <key>. Return True if the domain
+        changed its own text state and the context needs a refresh.
+        """
+        return False
+
+    def track_key_strokes(self, text=None, key_name=None, count=1):
+        """
+        Onboard sent a string or named key strokes through the
+        key-stroke text changer (word insertion, separators, snippets,
+        corrections). Return True if the context needs a refresh.
+        """
+        return False
+
     _growth_sections_pattern = re.compile(r"[^\s?#@]+", re.DOTALL)
 
     def _split_growth_sections(self, text):
@@ -444,6 +463,203 @@ class DomainGenericText(TextDomain):
 
     def get_text_begin_marker(self):
         return "<bot:txt>"
+
+
+class KeyTrackedLine:
+    """
+    Text line rebuilt from the keys Onboard sends.
+
+    Doctests:
+    >>> l = KeyTrackedLine()
+    >>> l.insert("helo"); l.move_caret(-1); l.insert("l"); l.move_caret(1)
+    >>> l.line, l.caret
+    ('hello', 5)
+    >>> l.delete_left(2); l.line, l.caret
+    ('hel', 3)
+    >>> l.move_caret(-5); l.valid, l.caret
+    (False, 0)
+    """
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.line = ""
+        self.caret = 0
+        self.valid = True
+
+    def insert(self, s):
+        self.line = self.line[:self.caret] + s + self.line[self.caret:]
+        self.caret += len(s)
+
+    def delete_left(self, n=1):
+        n = min(n, self.caret)
+        self.line = self.line[:self.caret - n] + self.line[self.caret:]
+        self.caret -= n
+
+    def delete_right(self, n=1):
+        self.line = self.line[:self.caret] + self.line[self.caret + n:]
+
+    def move_caret(self, n):
+        self.caret += n
+        # moving into unknown territory
+        if self.caret < 0:
+            self.caret = 0
+            self.valid = False
+        if self.caret > len(self.line):
+            self.caret = len(self.line)
+            self.valid = False
+
+
+class DomainKeyTracked(DomainGenericText):
+    """
+    Forced word suggestions for text areas whose AT-SPI Text interface
+    is missing or returns no usable data, e.g. the WebKitGTK
+    contenteditable composer of Evolution
+    (https://bugs.webkit.org/show_bug.cgi?id=319904).
+
+    The context is rebuilt from the keys Onboard itself sends. Enabled
+    per application via word-suggestions.key-tracking-apps.
+
+    Limitations: keys typed on a physical keyboard, Onboard's key
+    repeat, mouse clicks moving the caret and paste aren't seen. The
+    tracked line is reset on focus change, Return, Tab, Escape,
+    vertical navigation and keyboard shortcuts. Text is always changed
+    by key strokes, never by direct AT-SPI insertion.
+
+    Doctests:
+    >>> d = DomainKeyTracked()
+    >>> d._line.insert("Hello wor")
+    >>> d.read_context(None, None)[0]
+    'Hello wor'
+    >>> d.track_key_strokes(key_name="backspace", count=3)
+    True
+    >>> d.track_key_strokes(text="world ")
+    True
+    >>> ctx, line, caret, span, bot, boto = d.read_context(None, None)
+    >>> ctx, caret, span.begin(), span.get_text_after_span()
+    ('Hello world ', 12, 12, '')
+    """
+
+    # ids of KEYPRESS_NAME/KEYSYM keys that leave the line unknown
+    _RESET_IDS = frozenset(["RTRN", "KPEN", "TAB", "ESC", "UP", "DOWN",
+                            "HOME", "END", "PGUP", "PGDN", "INS"])
+    _SHORTCUT_MODS = Modifiers.CTRL | Modifiers.ALT | Modifiers.SUPER
+
+    def __init__(self):
+        DomainGenericText.__init__(self)
+        self._line = KeyTrackedLine()
+
+    @staticmethod
+    def get_app_names():
+        try:
+            from Onboard.Config import Config
+            apps = Config().word_suggestions.key_tracking_apps
+        except Exception:
+            return []
+        return [a.lower() for a in apps if a]
+
+    def matches(self, **kwargs):
+        app_name = (kwargs.get("app-name") or "").lower()
+        if not app_name or app_name not in self.get_app_names():
+            return False
+
+        # Plain GTK widgets (subject line, search entries) have working
+        # AT-SPI text; leave those to DomainGenericText.
+        attributes = kwargs.get("attributes") or {}
+        if attributes.get("toolkit") == "gtk":
+            return False
+
+        return True
+
+    def init_domain(self):
+        """ Newly focused text area, we know nothing about it. """
+        self._line.reset()
+
+    def read_context(self, keyboard, accessible):
+        line = self._line
+        if not line.valid:
+            line.reset()
+        caret = line.caret
+        selection_span = TextSpan(caret, 0, line.line, 0)
+        return (line.line[:caret], line.line, caret, selection_span,
+                False, None)
+
+    def can_record_insertion(self, accessible, pos, length):
+        return False  # the accessible's text can't be read back
+
+    def track_onboard_key(self, key, mod_mask):
+        from Onboard import KeyCommon
+
+        if key.is_modifier() or key.is_button():
+            return False
+
+        # Words, corrections and snippets arrive via track_key_strokes().
+        if key.type in (KeyCommon.WORD_TYPE,
+                        KeyCommon.CORRECTION_TYPE,
+                        KeyCommon.MACRO_TYPE):
+            return False
+
+        line = self._line
+        id = key.id.upper()
+
+        if mod_mask & self._SHORTCUT_MODS:
+            line.reset()          # ctrl+z, ctrl+v, alt+..., unknown effect
+        elif id == "BKSP":
+            line.delete_left()
+        elif id == "DELE":
+            line.delete_right()
+        elif id == "LEFT":
+            line.move_caret(-1)
+        elif id == "RGHT":
+            line.move_caret(1)
+        elif id == "SPCE":
+            line.insert(" ")
+        elif id in self._RESET_IDS:
+            line.reset()
+        else:
+            char = key.get_label()
+            if key.type == KeyCommon.CHAR_TYPE:
+                char = key.code
+            if char and len(char) == 1 and self._is_printable(char):
+                line.insert(char)
+            else:
+                line.reset()      # unknown key, don't guess
+
+        if not line.valid:
+            line.reset()
+        return True
+
+    def track_key_strokes(self, text=None, key_name=None, count=1):
+        line = self._line
+        if text is not None:
+            if "\n" in text:
+                line.reset()
+                line.insert(text.rsplit("\n", 1)[1])
+            else:
+                line.insert(text)
+        elif key_name:
+            name = key_name.lower()
+            if name == "backspace":
+                line.delete_left(count)
+            elif name == "delete":
+                line.delete_right(count)
+            elif name == "left":
+                line.move_caret(-count)
+            elif name == "right":
+                line.move_caret(count)
+            else:
+                line.reset()
+        else:
+            return False
+
+        if not line.valid:
+            line.reset()
+        return True
+
+    @staticmethod
+    def _is_printable(char):
+        return unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Co",
+                                                  "Cn", "Zl", "Zp")
 
 
 class DomainTerminal(TextDomain):

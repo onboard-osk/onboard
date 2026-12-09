@@ -903,6 +903,11 @@ With 'known-only', new words are rejected, but frequency and recency of already 
             <summary>Show the context line</summary>
             <description>Display the currently edited text line in the keyboard.</description>
         </key>
+        <key name="key-tracking-apps" type="as">
+            <default>["evolution"]</default>
+            <summary>Applications with keystroke-tracked word suggestions</summary>
+            <description>Application names (AT-SPI app-name, case-insensitive) whose non-GTK text areas, e.g. WebKitGTK editors like Evolution's mail composer, don't expose usable AT-SPI text. Onboard then builds the word-suggestion context from its own key presses instead. Keys typed on a physical keyboard and caret moves by mouse are not seen.</description>
+        </key>
         <key name="wordlist-buttons" type="as">
             <default>["previous-predictions", "next-predictions", "language", "hide"]</default>
             <summary>Buttons visible in the word suggestion bar</summary>

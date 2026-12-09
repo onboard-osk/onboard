@@ -459,9 +459,17 @@ class TextChangerKeyStroke(TextChanger):
     def unlock_mod(self, mod):
         self._key_synth.unlock_mod(mod)
 
+    def _notify_key_strokes(self, **kwargs):
+        """ Let key-tracked text domains follow what we type. """
+        text_context = getattr(self.keyboard, "text_context", None)
+        if text_context is not None and \
+           hasattr(text_context, "on_key_strokes_sent"):
+            text_context.on_key_strokes_sent(**kwargs)
+
     # Higher-level functions
     def press_key_string(self, string):
         self._key_synth.press_key_string(string)
+        self._notify_key_strokes(text=string)
 
     def press_keysyms(self, key_name, count=1):
         """
@@ -471,12 +479,15 @@ class TextChangerKeyStroke(TextChanger):
         for i in range(count):
             self.press_keysym(keysym)
             self.release_keysym(keysym)
+        if count > 0:
+            self._notify_key_strokes(key_name=key_name, count=count)
 
     def insert_string_at_caret(self, text):
         """
         Insert text at the caret position.
         """
         self._key_synth.press_key_string(text)
+        self._notify_key_strokes(text=text)
 
     def delete_at_caret(self):
         with self.keyboard.suppress_modifiers():
