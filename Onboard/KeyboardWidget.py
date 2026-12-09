@@ -639,8 +639,23 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
             opacity_visible = True
 
             if win:
+                # Is a slide still in progress? Then the window's current
+                # position is the animated one in the transition state.
+                sliding = self._transition_timer.is_running() and \
+                          not (state.x.done and state.y.done)
+
                 visible_before = win.is_visible()
                 visible_later  = visible
+
+                # A window that is still sliding out after a Hide is
+                # visible to the window system, but logically hidden.
+                # Treat it as hidden, otherwise a Show arriving during
+                # the slide is ignored and the keyboard stays parked
+                # off-screen (#89).
+                if visible_before and sliding and \
+                   not state.target_visibility:
+                    visible_before = False
+
                 hideout_old_mon = win.get_docking_hideout_rect()
                 mon_changed = win.update_docking_monitor()
                 hideout_new_mon = win.get_docking_hideout_rect() \
@@ -658,10 +673,13 @@ class KeyboardWidget(Gtk.DrawingArea, WindowManipulatorAspectRatio,
                         begin_rect = win.get_rect()
                         end_rect = hideout_old_mon
 
-                    state.y.value = begin_rect.y
-                    y             = end_rect.y
-                    state.x.value = begin_rect.x
-                    x             = end_rect.x
+                    # Reverse an interrupted slide from where the window
+                    # is right now instead of jumping to the start rect.
+                    if not (sliding and not mon_changed):
+                        state.y.value = begin_rect.y
+                        state.x.value = begin_rect.x
+                    y = end_rect.y
+                    x = end_rect.x
 
                     result |= self._init_transition(state.x, x, slide_duration)
                     result |= self._init_transition(state.y, y, slide_duration)
