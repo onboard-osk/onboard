@@ -87,9 +87,9 @@ def _auto_select_backend():
     # Probe layer-shell support out-of-process so a failed probe (missing
     # typelib, broken introspection) can't pollute the parent's GI namespace.
     code = (
-        "import gi; gi.require_version('GtkLayerShell','0.1');"
-        "from gi.repository import GtkLayerShell;"
-        "import sys; sys.exit(0 if GtkLayerShell.is_supported() else 1)"
+        "import gi; gi.require_version('Gtk4LayerShell','1.0');"
+        "from gi.repository import Gtk4LayerShell;"
+        "import sys; sys.exit(0 if Gtk4LayerShell.is_supported() else 1)"
     )
     try:
         r = subprocess.run([sys.executable, "-c", code],

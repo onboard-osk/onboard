@@ -24,7 +24,7 @@ from __future__ import division, print_function, unicode_literals
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository import GObject, Gdk, Gtk
+from gi.repository import GObject, Gdk, GLib, Gtk
 
 import cairo
 
@@ -32,11 +32,12 @@ from Onboard.utils       import Rect, roundrect_arc, Fade
 from Onboard.Timer       import CallOnce, Timer
 from Onboard.WindowUtils import (WindowManipulator, WindowRectPersist,
                                  Orientation, set_unity_property,
-                                 DwellProgress, gtk_has_resize_grip_support)
-from Onboard.TouchInput  import InputSequence
+                                 get_native_xid, DwellProgress)
+from Onboard.TouchInput  import InputSequence, GtkInputEvent
 from Onboard.KeyGtk      import RectKey
 from Onboard.Indicator   import ContextMenu
 from Onboard            import WaylandUtils
+import Onboard.osk as osk
 
 import logging
 _logger = logging.getLogger("IconPalette")
@@ -81,60 +82,65 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
 
         self._menu = ContextMenu(keyboard)
 
-        args = {
-            "type_hint" : self._get_window_type_hint(),
-            "skip_taskbar_hint" : True,
-            "skip_pager_hint" : True,
-            "urgency_hint" : False,
-            "decorated" : False,
-            "accept_focus" : False,
-            "width_request" : self.MINIMUM_SIZE,
-            "height_request" : self.MINIMUM_SIZE,
-            "app_paintable" : True,
-        }
-        if gtk_has_resize_grip_support():
-            args["has_resize_grip"] = False
-
-        Gtk.Window.__init__(self, **args)
+        Gtk.Window.__init__(
+            self, decorated=False, focusable=False,
+            width_request=self.MINIMUM_SIZE,
+            height_request=self.MINIMUM_SIZE)
+        self._osk_util = osk.Util()
+        self._wm_present_cache = None
 
         WindowRectPersist.__init__(self)
         WindowManipulator.__init__(self)
 
-        # On Wayland we deliberately do NOT promote the icon palette to a
-        # layer-shell surface. The icon palette is meant to be a small
-        # draggable float, but layer-shell surfaces are not user-resizable
-        # or drag-movable through normal compositor mechanisms; using it
-        # here would pin the icon to a default compositor position and
-        # rob the user of the ability to relocate it. A regular toplevel
-        # (with set_keep_above as a no-op on Wayland) is the lesser evil.
+        # Keep the palette as a regular draggable toplevel on Wayland.
         self._is_layer_shell = False
-        self.set_keep_above(True)
 
         self.drawing_area = Gtk.DrawingArea()
-        self.add(self.drawing_area)
-        self.drawing_area.connect("draw", self._on_draw)
-        self.drawing_area.show()
+        self.set_child(self.drawing_area)
+        self.drawing_area.set_draw_func(self._on_draw)
+        self.drawing_area.connect("resize", self._on_resize)
 
-        # use transparency if available
-        visual = Gdk.Screen.get_default().get_rgba_visual()
-        if visual:
-            self.set_visual(visual)
-            self.drawing_area.set_visual(visual)
+        # GTK4 chooses the window visual. A transparent CSS background lets
+        # the Cairo draw function provide the palette's translucent surface.
+        display = self.get_display()
+        if display and display.is_rgba():
+            css_class = "onboard-icon-palette-transparent"
+            self.add_css_class(css_class)
+            self.drawing_area.add_css_class(css_class)
+            provider = Gtk.CssProvider()
+            provider.load_from_data(
+                b".onboard-icon-palette-transparent { "
+                b"background-color: transparent; background-image: none; "
+                b"box-shadow: none; }")
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self._transparency_css_provider = provider
 
-        # set up event handling
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK |
-                        Gdk.EventMask.BUTTON_RELEASE_MASK |
-                        Gdk.EventMask.POINTER_MOTION_MASK)
+        # GTK4 input controllers replace the removed event masks and signals.
+        self._pointer_device = None
+        self._pointer_button = Gdk.BUTTON_PRIMARY
+        self._pointer_start_point = None
+        self._pointer_start_time = 0
+        self._native_drag_started = False
 
-        # self.connect("draw", self._on_draw)
-        self.connect("button-press-event", self._on_button_press_event)
-        self.connect("motion-notify-event", self._on_motion_notify_event)
-        self.connect("button-release-event", self._on_button_release_event)
-        self.connect("configure-event", self._on_configure_event)
+        click = Gtk.GestureClick()
+        click.set_button(0)
+        click.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        click.connect("pressed", self._on_click_pressed)
+        click.connect("released", self._on_click_released)
+        click.connect("cancel", self._on_click_cancel)
+        self.drawing_area.add_controller(click)
+
+        motion = Gtk.EventControllerMotion()
+        motion.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        motion.connect("motion", self._on_pointer_motion)
+        motion.connect("enter", self._on_mouse_enter)
+        motion.connect("leave", self._on_mouse_leave)
+        self.drawing_area.add_controller(motion)
+
         self.connect("realize", self._on_realize_event)
-        self.connect("unrealize", self._on_unrealize_event)
-        self.connect("enter-notify-event", self._on_mouse_enter)
-        self.connect("leave-notify-event", self._on_mouse_leave)
+        self.connect("map", self._on_map_event)
 
         # default coordinates of the iconpalette on the screen
         self.set_min_window_size(self.MINIMUM_SIZE, self.MINIMUM_SIZE)
@@ -173,7 +179,18 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
     def get_menu(self):
         return self._menu
 
-    def _on_configure_event(self, widget, event):
+    def _on_resize(self, drawing_area, width, height):
+        self._refresh_window_rect()
+
+    def _refresh_window_rect(self):
+        if WaylandUtils.is_wayland():
+            # GTK4 Wayland does not expose the toplevel origin, but the drawing
+            # area's allocated size is available for resize persistence.
+            rect = self.get_rect()
+            if rect is not None:
+                rect.w = self.get_allocated_width()
+                rect.h = self.get_allocated_height()
+                return
         self.update_window_rect()
 
     def on_drag_initiated(self):
@@ -181,29 +198,51 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         self._stop_dwelling()
 
     def on_drag_done(self):
-        self.update_window_rect()
+        self._refresh_window_rect()
         self.start_save_position_timer()
         self._no_more_dwelling = True
 
     def _on_realize_event(self, user_data):
-        """ Gdk window created """
+        """Apply native hints after GTK4 creates the surface."""
         set_unity_property(self)
         if config.is_force_to_top() and not self._is_layer_shell:
             # Override-redirect is X11-only and unnecessary when layer-shell
             # already pins us to Layer.TOP.
             self.set_override_redirect(True)
+
+        self._set_native_hint("set_above", True)
+        self._set_native_hint("set_sticky", config.get_sticky_state())
+        self._set_native_hint("set_skip_taskbar", True)
+        self._set_native_hint("set_accept_focus", False)
+        self._set_native_hint("set_window_type_hint",
+                              self._get_window_type_hint())
         self.restore_window_rect(True)
 
-    def _on_unrealize_event(self, user_data):
-        """ Gdk window destroyed """
-        if not self._is_layer_shell:
-            self.set_type_hint(self._get_window_type_hint())
+    def _on_map_event(self, user_data):
+        # GTK4 rewrites WM_HINTS while mapping; re-apply the input hint
+        # so the palette never takes keyboard focus.
+        if WaylandUtils.is_wayland():
+            return
+        self._set_native_hint("set_accept_focus", False)
+        self._set_native_hint("set_above", True)
+
+    def _set_native_hint(self, method, *args):
+        """Apply an X11-only window hint through Onboard's native helper."""
+        if WaylandUtils.is_wayland():
+            return False
+        xid = get_native_xid(self)
+        function = getattr(self._osk_util, method, None) if xid else None
+        if function is None:
+            return False
+        try:
+            function(xid, *args)
+            return True
+        except (RuntimeError, TypeError, ValueError) as error:
+            _logger.debug("failed to apply X11 hint %s: %s", method, error)
+            return False
 
     def _get_window_type_hint(self):
-        if config.is_force_to_top():
-            return Gdk.WindowTypeHint.NORMAL
-        else:
-            return Gdk.WindowTypeHint.UTILITY
+        return "normal" if config.is_force_to_top() else "utility"
 
     def update_window_options(self, startup=False):
         if not config.xid_mode:   # not when embedding
@@ -227,10 +266,7 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
 
     def update_sticky_state(self):
         if not config.xid_mode:
-            if config.get_sticky_state():
-                self.stick()
-            else:
-                self.unstick()
+            self._set_native_hint("set_sticky", config.get_sticky_state())
 
     def update_window_handles(self):
         """ Tell WindowManipulator about the active resize/move handles """
@@ -240,32 +276,67 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         """ Overload for WindowManipulator """
         return config.get_drag_threshold()
 
-    def _on_button_press_event(self, widget, event):
-        if event.window == self.get_window():
-            if Gdk.Event.triggers_context_menu(event):
-                self._menu.popup(event.button, event.get_time())
+    def _new_input_event(self, controller, event_type, point, button=0):
+        return GtkInputEvent(self, controller,
+                             controller.get_current_event(), event_type,
+                             point, button)
 
-            elif event.button == Gdk.BUTTON_PRIMARY:
-                self.enable_drag_protection(True)
-                sequence = InputSequence()
-                sequence.init_from_button_event(event)
-                self.handle_press(sequence, move_on_background=True)
-                if self.is_moving():
-                    self.reset_drag_protection()  # force threshold
+    def _on_click_pressed(self, gesture, n_press, x, y):
+        button = gesture.get_current_button()
+        event = self._new_input_event(
+            gesture, Gdk.EventType.BUTTON_PRESS, (x, y), button)
 
-        return True
+        if event.event and event.event.triggers_context_menu():
+            self._menu.popup(event.button, event.get_time(), parent=self)
+            return
 
-    def _on_motion_notify_event(self, widget, event):
-        """
-        Move the window if the pointer has moved more than the DND threshold.
-        """
+        if button == Gdk.BUTTON_PRIMARY:
+            self._pointer_device = event.get_source_device()
+            self._pointer_button = button
+            self._pointer_start_point = (x, y)
+            self._pointer_start_time = event.get_time()
+            self._native_drag_started = False
+
+            self.enable_drag_protection(True)
+            sequence = InputSequence()
+            sequence.init_from_button_event(event)
+            self.handle_press(sequence, move_on_background=True)
+            if self.is_moving():
+                self.reset_drag_protection()  # force threshold
+
+    def _on_click_released(self, gesture, n_press, x, y):
+        button = gesture.get_current_button()
+        event = self._new_input_event(
+            gesture, Gdk.EventType.BUTTON_RELEASE, (x, y), button)
+
+        if event.button == Gdk.BUTTON_PRIMARY and not self.is_drag_active():
+            self.emit("activated")
+
+        self.stop_drag()
+        self.set_drag_cursor_at((x, y))
+        self._clear_pointer_drag()
+
+    def _on_click_cancel(self, gesture, sequence):
+        self.stop_drag()
+        self.set_cursor(None)
+        self._clear_pointer_drag()
+
+    def _clear_pointer_drag(self):
+        self._pointer_device = None
+        self._pointer_start_point = None
+        self._pointer_start_time = 0
+        self._native_drag_started = False
+
+    def _on_pointer_motion(self, controller, x, y):
+        event = self._new_input_event(
+            controller, Gdk.EventType.MOTION_NOTIFY, (x, y))
         sequence = InputSequence()
         sequence.init_from_motion_event(event)
-        self.handle_motion(sequence, fallback=True)
-        self.set_drag_cursor_at((event.x, event.y))
+        self.handle_motion(sequence, fallback=False)
+        self.set_drag_cursor_at((x, y))
 
         # start dwelling if nothing else is going on
-        point = (event.x, event.y)
+        point = (x, y)
         hit = self.hit_test_move_resize(point)
         if hit is None:
             if not self.is_drag_initiated() and \
@@ -277,41 +348,70 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         else:
             self._stop_dwelling()  # allow resizing in peace
 
-        return True
+    def _handle_motion_system(self, dx, dy, snap_to_cursor, sequence):
+        """Start compositor-managed GTK4 move and resize operations."""
+        if self._native_drag_started:
+            return
 
-    def _on_button_release_event(self, widget, event):
-        """
-        Save the window geometry, hide the IconPalette and
-        emit the "activated" signal.
-        """
-        if event.window == self.get_window():
-            if event.button == 1 and \
-               event.window == self.get_window() and \
-               not self.is_drag_active():
-                self.emit("activated")
+        # Override-redirect X11 windows have no window manager to handle an
+        # interactive operation, so retain the native X11 geometry fallback.
+        if self._override_redirect and not WaylandUtils.is_wayland():
+            WindowManipulator._handle_motion_fallback(self, dx, dy)
+            return
 
-            self.stop_drag()
-            self.set_drag_cursor_at((event.x, event.y))
+        # Without a window manager (bare X11/Xvfb) _NET_WM_MOVERESIZE is sent
+        # to the root window and nothing handles it; fall back to applying
+        # the geometry directly.
+        if not WaylandUtils.is_wayland() and not self._wm_present():
+            WindowManipulator._handle_motion_fallback(self, dx, dy)
+            return
 
-        return True
+        surface = self.get_surface()
+        if not surface or not self._pointer_device or \
+           self._pointer_start_point is None:
+            WindowManipulator._handle_motion_fallback(self, dx, dy)
+            return
 
-    def _on_mouse_enter(self, widget, event):
+        x, y = self._pointer_start_point
+        try:
+            if self.is_moving():
+                surface.begin_move(self._pointer_device, self._pointer_button,
+                                   x, y, self._pointer_start_time)
+            elif self.is_resizing():
+                surface.begin_resize(self._drag_handle, self._pointer_device,
+                                     self._pointer_button, x, y,
+                                     self._pointer_start_time)
+            else:
+                return
+        except (AttributeError, TypeError, ValueError):
+            WindowManipulator._handle_motion_fallback(self, dx, dy)
+            return
+
+        self._native_drag_started = True
+
+    def _wm_present(self):
+        """True if an X11 window manager is running (cached)."""
+        if self._wm_present_cache is None:
+            try:
+                self._wm_present_cache = bool(
+                    self._osk_util.get_current_wm_name())
+            except Exception:
+                # Assume a WM is present; system drag is the normal path.
+                self._wm_present_cache = True
+        return self._wm_present_cache
+
+    def _on_mouse_enter(self, controller, x, y):
         pass
 
-    def _on_mouse_leave(self, widget, event):
+    def _on_mouse_leave(self, controller):
         self._stop_dwelling()
         self._no_more_dwelling = False
 
-    def _on_draw(self, widget, cr):
+    def _on_draw(self, widget, cr, width, height):
         """
         Draw the onboard icon.
         """
-        if not Gtk.cairo_should_draw_window(cr, widget.get_window()):
-            return False
-
-        rect = Rect(0.0, 0.0,
-                    float(self.get_allocated_width()),
-                    float(self.get_allocated_height()))
+        rect = Rect(0.0, 0.0, float(width), float(height))
         color_scheme = self.get_color_scheme()
 
         # clear background
@@ -320,14 +420,15 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         cr.paint()
         cr.restore()
 
-        composited = Gdk.Screen.get_default().is_composited()
+        display = self.get_display()
+        composited = bool(display and display.is_composited())
         if composited:
             cr.push_group()
 
         # draw background color
         background_rgba = list(color_scheme.get_icon_rgba("background"))
 
-        if Gdk.Screen.get_default().is_composited():
+        if composited:
             background_rgba[3] *= 0.75
             cr.set_source_rgba(*background_rgba)
 
@@ -367,8 +468,6 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         if composited:
             cr.pop_group_to_source()
             cr.paint_with_alpha(self.OPACITY)
-
-        return True
 
     def _draw_themed_icon(self, cr, icon_rect, color_scheme):
         """ draw themed icon """
@@ -434,18 +533,13 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         cr.restore()
 
     def show(self):
-        """
-        Override Gtk.Widget.hide() to save the window geometry.
-        """
-        Gtk.Window.show_all(self)
-        self.move_resize(*self.get_rect())  # sync with WindowRectTracker
+        """Show the window while preserving Onboard's visibility state."""
+        Gtk.Window.set_visible(self, True)
         self._visible = True
 
     def hide(self):
-        """
-        Override Gtk.Widget.hide() to save the window geometry.
-        """
-        Gtk.Window.hide(self)
+        """Hide the window while preserving Onboard's visibility state."""
+        Gtk.Window.set_visible(self, False)
         self._visible = False
 
     def _on_config_rect_changed(self):
@@ -520,13 +614,21 @@ class IconPalette(WindowRectPersist, WindowManipulator, Gtk.Window):
         return True
 
 
-def icp_activated(self):
-    Gtk.main_quit()
+def icp_activated(widget):
+    widget._main_loop.quit()
+
+
+def icp_close_requested(widget):
+    widget._main_loop.quit()
+    return False
+
 
 if __name__ == "__main__":
-    icp = IconPalette()
-    icp.show()
+    icp = IconPalette(None)
+    icp._main_loop = GLib.MainLoop()
     icp.connect("activated", icp_activated)
-    Gtk.main()
+    icp.connect("close-request", icp_close_requested)
+    icp.show()
+    icp._main_loop.run()
 
 

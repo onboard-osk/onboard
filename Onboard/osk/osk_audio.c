@@ -20,7 +20,7 @@
 
 #include "osk_module.h"
 
-#include <gdk/gdkx.h>
+#include <gdk/x11/gdkx.h>
 #include <canberra.h>
 
 #define DEFAULT_SOUND_ID 0

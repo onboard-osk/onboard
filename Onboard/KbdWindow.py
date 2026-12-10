@@ -29,11 +29,10 @@ require_gi_versions()
 from gi.repository import GObject, GLib, GdkX11, Gdk, Gtk
 
 from Onboard.definitions import DockingMonitor
-from Onboard.utils       import Rect, Version
+from Onboard.utils       import Rect
 from Onboard.Timer       import CallOnce, Timer
 from Onboard.WindowUtils import Orientation, WindowRectPersist, \
                                 WindowRectTracker, set_unity_property, \
-                                gtk_has_resize_grip_support, \
                                 get_monitor_dimensions, \
                                 physical_to_monitor_pixel_size
 from Onboard import WaylandUtils
@@ -86,12 +85,19 @@ class KbdWindowBase:
 
         self._current_docking_monitor = None
         self._monitor_workarea = {}
-
-        if gtk_has_resize_grip_support():
-            self._default_resize_grip = self.get_has_resize_grip()
-        else:
-            self._default_resize_grip = False
+        self._monitors = []
+        self._signal_handlers = []
+        self._surface = None
+        self._last_toplevel_state = Gdk.ToplevelState(0)
+        self._last_layout_rect = None
+        self._native_hint_errors = set()
+        self._window_hints_initialized = False
         self._type_hint = None
+        self._transparency_css_provider = None
+        # Last focused window that is not this keyboard; used to give the
+        # caret back after DDE/KWin focuses us on a click (it ignores
+        # WM_HINTS input=False for click-to-focus).
+        self._last_other_active_window = None
 
         self._known_window_rects = []
         self._written_window_rects = {}
@@ -183,44 +189,180 @@ class KbdWindowBase:
                     except Exception:
                         self.set_size_request(-1, 250)
 
-        self.set_accept_focus(False)  # honoured on X11 + via KWin rule on KDE
-        self.set_app_paintable(True)
-        if not self._is_layer_shell:
-            # Layer-shell already places us on top via Layer.TOP.
-            self.set_keep_above(True)
-        #Gtk.Settings.get_default().set_property("gtk-touchscreen-mode", True)
-
+        # Never accept keyboard focus. Layer-shell's KeyboardMode.NONE and
+        # the KWin rule provide the equivalent behavior on Wayland.
+        self.set_focusable(False)
+        self.set_can_focus(False)
+        self.set_focus_on_click(False)
         Gtk.Window.set_default_icon_name("onboard")
+        self.set_icon_name("onboard")
         self.set_title(_("Onboard"))
 
-        self.connect("window-state-event",      self._cb_window_state_event)
-        self.connect("visibility-notify-event", self._cb_visibility_notify)
-        self.connect('screen-changed',          self._cb_screen_changed)
-        self.connect('composited-changed',      self._cb_composited_changed)
-        self.connect("realize",                 self._cb_realize_event)
-        self.connect("unrealize",               self._cb_unrealize_event)
-        self.connect("configure-event",         self._on_configure_event)
+        # GTK4 replaced the old window-state/configure/visibility signals
+        # with GObject properties and surface notifications. Surface signals
+        # are connected after realization, when a GdkSurface actually exists.
+        self._connect(self, "notify::visible",
+                      self._on_visible_notify)
+        self._connect(self, "notify::mapped",
+                      self._on_mapped_notify)
+        self._connect(self, "notify::maximized",
+                      self._on_maximized_notify)
+        self._connect(self, "notify::display",
+                      self._cb_screen_changed)
+        self._connect(self, "notify::scale-factor",
+                      self._on_scale_factor_notify)
+        self._connect(self, "realize", self._cb_realize_event)
+        self._connect(self, "unrealize", self._cb_unrealize_event)
 
         self.detect_window_manager()
+        display = self._get_display()
+        if display is not None:
+            self._display_notify_connected = display
+            self._connect(display, "notify::composited",
+                          self._on_display_rgba_changed)
+            self._connect(display, "notify::rgba",
+                          self._on_display_rgba_changed)
         self.check_alpha_support()
         self.update_unrealize_options()
 
-        self.add(self.keyboard_widget)
+        self.set_child(self.keyboard_widget)
+        self._connect_monitors()
 
         _logger.debug("Leaving __init__")
 
-    def cleanup(self):
-        pass
+    def _connect(self, obj, signal, callback):
+        """Keep signal ids so a recreated native surface never duplicates them."""
+        handler = obj.connect(signal, callback)
+        self._signal_handlers.append((obj, handler))
+        return handler
 
-    def _cb_screen_changed(self, widget, old_screen=None):
+    def _disconnect_signals(self):
+        for obj, handler in self._signal_handlers:
+            try:
+                obj.disconnect(handler)
+            except (TypeError, RuntimeError):
+                pass
+        self._signal_handlers = []
+        self._surface = None
+
+    def cleanup(self):
+        if self._surface is not None and self._surface.get_mapped() and \
+           hasattr(self, "clear_struts"):
+            self.clear_struts()
+        self._disconnect_signals()
+
+    def _get_display(self):
+        try:
+            return self.get_display()
+        except AttributeError:
+            return Gdk.Display.get_default()
+
+    def _get_surface(self):
+        return self.get_surface() if self.get_realized() else None
+
+    def _get_x11_surface(self):
+        surface = self._get_surface()
+        if surface is not None and isinstance(surface, GdkX11.X11Surface):
+            return surface
+        return None
+
+    def _get_native_xid(self):
+        surface = self._get_x11_surface()
+        return surface.get_xid() if surface is not None else None
+
+    def _set_native_hint(self, method, *args):
+        """Apply an X11-only WM hint through the native compatibility layer."""
+        if self._is_layer_shell or WaylandUtils.is_wayland():
+            return False
+        xid = self._get_native_xid()
+        if xid is None:
+            return False
+        function = getattr(self._osk_util, method, None)
+        if function is None:
+            if method not in self._native_hint_errors:
+                self._native_hint_errors.add(method)
+                _logger.warning("osk.Util.%s is unavailable; X11 window "
+                                "behavior may be incomplete", method)
+            return False
+        try:
+            function(xid, *args)
+            return True
+        except (TypeError, ValueError, RuntimeError) as e:
+            if method not in self._native_hint_errors:
+                self._native_hint_errors.add(method)
+                _logger.warning("osk.Util.%s failed: %s", method, e)
+            return False
+
+    def reset_monitor_workarea(self):
+        """Monitor workarea cache; KbdWindow adds the docking rebuild."""
+        self._monitor_workarea = {}
+
+    def update_docking_monitor(self):
+        """Docking is only implemented in KbdWindow; keep base callbacks safe."""
+        return False
+
+    def _on_display_items_changed(self, model, position, removed, added):
+        self._connect_monitors()
+        self.reset_monitor_workarea()
+        self.update_docking_monitor()
+        self.check_alpha_support()
+        self.queue_draw()
+
+    def _connect_monitors(self):
+        display = self._get_display()
+        if display is None:
+            self._monitors = []
+            return
+        model = display.get_monitors()
+        if getattr(self, "_monitor_model", None) is not model:
+            if getattr(self, "_monitor_model", None) is not None:
+                for obj, handler in list(self._signal_handlers):
+                    if obj is self._monitor_model:
+                        obj.disconnect(handler)
+                        self._signal_handlers.remove((obj, handler))
+            self._monitor_model = model
+            self._connect(model, "items-changed",
+                          self._on_display_items_changed)
+
+        self._monitors = [model.get_item(i)
+                          for i in range(model.get_n_items())]
+        # Rebuilding this list is cheap (normally 1-4 monitors) and avoids
+        # retaining removed outputs. Old monitor objects are disconnected.
+        for obj, handler in list(self._signal_handlers):
+            if isinstance(obj, Gdk.Monitor):
+                obj.disconnect(handler)
+                self._signal_handlers.remove((obj, handler))
+        for monitor in self._monitors:
+            self._connect(monitor, "notify::geometry",
+                          self._on_monitor_geometry_changed)
+            self._connect(monitor, "notify::scale-factor",
+                          self._on_monitor_geometry_changed)
+
+    def _on_monitor_geometry_changed(self, monitor, pspec):
+        self.reset_monitor_workarea()
+        self.update_docking_monitor()
+        self.queue_draw()
+
+    def _on_display_rgba_changed(self, display, pspec):
+        self.check_alpha_support()
+        self.queue_draw()
+
+    def _cb_screen_changed(self, widget, pspec=None):
+        display = self._get_display()
+        if display is not None and \
+           getattr(self, "_display_notify_connected", None) is not display:
+            self._display_notify_connected = display
+            self._connect(display, "notify::composited",
+                          self._on_display_rgba_changed)
+            self._connect(display, "notify::rgba",
+                          self._on_display_rgba_changed)
         self.detect_window_manager()
+        self._connect_monitors()
         self.check_alpha_support()
         self.queue_draw()
 
     def _cb_composited_changed(self, widget):
-        self.detect_window_manager()
-        self.check_alpha_support()
-        self.queue_draw()
+        self._on_display_rgba_changed(self._get_display(), None)
 
     def emit_quit_onboard(self):
         self.emit("quit-onboard")
@@ -256,37 +398,36 @@ class KbdWindowBase:
         return True
 
     def check_alpha_support(self):
-        screen = self.get_screen()
-        visual = screen.get_rgba_visual()
-        self.supports_alpha = \
-            visual and \
-            (screen.is_composited() or \
-             config.launched_by == config.LAUNCHER_UNITY_GREETER)
+        display = self._get_display()
+        supports_rgba = bool(display and display.is_rgba())
+        composited = bool(display and display.is_composited())
+        self.supports_alpha = supports_rgba and \
+            (composited or
+             config.launched_by == config.LAUNCHER_ARCTICA_GREETER)
 
         self.keyboard_widget.supports_alpha = self.supports_alpha
 
-        _logger.debug("screen changed, supports_alpha={}" \
-                       .format(self.supports_alpha))
+        _logger.debug("display changed, supports_alpha={}",
+                      self.supports_alpha)
 
-        # Unity may start onboard early, where there is no compositing
-        # enabled yet. If we set the visual later the window never becomes
-        # transparent -> do it as soon as there is an rgba visual.
-        if visual:
-            self.set_visual(visual)
-            self.keyboard_widget.set_visual(visual)
-
-            # Somehow Gtk 3.4 still needs these now deprecated calls,
-            # even though IconPalette and LabelPopups don't.
-            # Otherwise there will be a white background.
-            gtk_version = Version(Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION)
-            if gtk_version < Version(3, 18):  # Xenial doesn't need them
-                self.override_background_color(
-                    Gtk.StateFlags.NORMAL, Gdk.RGBA(0, 0, 0, 0))
-                self.keyboard_widget.override_background_color(
-                    Gtk.StateFlags.NORMAL, Gdk.RGBA(0, 0, 0, 0))
+        # GTK4 selects the visual itself. A transparent CSS background on the
+        # window and its child replaces set_visual/override_background_color.
+        if supports_rgba:
+            self.add_css_class("onboard-transparent-window")
+            if self._transparency_css_provider is None:
+                provider = Gtk.CssProvider()
+                provider.load_from_data(
+                    b".onboard-transparent-window { "
+                    b"background-color: transparent; "
+                    b"background-image: none; box-shadow: none; }")
+                Gtk.StyleContext.add_provider_for_display(
+                    display, provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                self._transparency_css_provider = provider
         else:
+            self.remove_css_class("onboard-transparent-window")
             _logger.info(_("no window transparency available;"
-                           " screen doesn't support alpha channels"))
+                           " display doesn't support alpha channels"))
         return False
 
     def _show_first_time(self):
@@ -307,138 +448,196 @@ class KbdWindowBase:
         min_mm = (50, 20)  # just large enough to grab with a 3 finger gesture
         return physical_to_monitor_pixel_size(self, min_mm, (150, 100))
 
-    def _cb_realize_event(self, user_data):
-        """ Gdk window created """
-        # Disable maximize function (LP #859288)
-        # unity:    no effect, but double click on top bar unhides anyway
-        # unity-2d: works and avoids the bug
-        # WMFunction is X11-only; layer-shell windows ignore WM hints anyway.
-        if not self._is_layer_shell:
-            self.get_window().set_functions(Gdk.WMFunction.RESIZE | \
-                                            Gdk.WMFunction.MOVE | \
-                                            Gdk.WMFunction.MINIMIZE | \
-                                            Gdk.WMFunction.CLOSE)
+    def _cb_realize_event(self, *args):
+        """Connect to the newly-created GTK4 toplevel and apply native hints."""
+        surface = self._get_surface()
+        if surface is None:
+            return
+        self._surface = surface
+        self._connect(surface, "notify::state", self._on_toplevel_state_notify)
+        self._connect(surface, "layout", self._on_surface_layout)
+        self._connect(surface, "notify::mapped", self._on_mapped_notify)
+        self._connect(self, "map", self._on_map_apply_hints)
+        self._connect(surface, "enter-monitor", self._on_surface_monitor_changed)
+        self._connect(surface, "leave-monitor", self._on_surface_monitor_changed)
 
-        set_unity_property(self)
+        if self._is_layer_shell:
+            # gtk4-layer-shell initializes the layer surface before realize;
+            # anchoring/exclusive zones are updated by the docking code.
+            pass
+        else:
+            self._apply_window_hints()
+            self._track_active_window()
+            set_unity_property(self)
 
-        if not config.xid_mode:   # not when embedding
-            ord = config.is_override_redirect()
-            if ord:
+        if not config.xid_mode:
+            if config.is_override_redirect():
                 self.set_override_redirect(True)
-
             self.update_taskbar_hint()
-            self.restore_window_rect(startup = True)
+            self.restore_window_rect(startup=True)
 
-        # set min window size for unity MT grab handles
-        geom = Gdk.Geometry()
-        geom.min_width, geom.min_height = self.get_min_window_size()
+        # Gtk.Geometry/Gdk.WindowHints no longer exist. size_request is the
+        # GTK4 minimum for both the interactive resize path and touch handles.
+        self.set_size_request(*self.get_min_window_size())
+        self._on_toplevel_state_notify(surface, None)
+        self._on_surface_layout(surface, surface.get_width(),
+                                surface.get_height())
 
         if _logger.isEnabledFor(logging.DEBUG):
-            screen = self.get_screen()
-            _logger.debug("_cb_realize_event, screen size {}x{}"
-                          .format(screen.width(), screen.height()))
             size, size_mm = get_monitor_dimensions(self)
-            _logger.debug("_cb_realize_event, "
-                          "monitor dimensions: {} pixel, {} mm"
-                          .format(repr(size), repr(size_mm)))
-            _logger.debug("_cb_realize_event, get_min_window_size(): {} {}"
-                          .format(geom.min_width, geom.min_height))
+            _logger.debug("realize: monitor dimensions %r pixel, %r mm; "
+                          "minimum size %r", size, size_mm,
+                          self.get_min_window_size())
 
-        self.set_geometry_hints(self, geom, Gdk.WindowHints.MIN_SIZE)
+    def _apply_window_hints(self):
+        self._set_native_hint("set_window_functions",
+                              {"resize": True, "move": True,
+                               "minimize": True, "close": True,
+                               "maximize": False})
+        self._set_native_hint("set_override_redirect",
+                              bool(config.is_override_redirect()))
+        self._set_native_hint("set_window_type_hint",
+                              config.quirks.get_window_type_hint(self))
+        self._type_hint = config.quirks.get_window_type_hint(self)
+        self._set_native_hint("set_accept_focus", False)
+        # GTK4 has no focus-on-map API and always writes WM_HINTS
+        # input=True while mapping, so a WM would otherwise focus the
+        # keyboard and steal the caret from the user's text field. A zero
+        # _NET_WM_USER_TIME marks the map as "not user initiated", which
+        # Mutter/KWin honour by keeping the current focus.
+        self._set_native_hint("set_x_property", "_NET_WM_USER_TIME", 0)
+        self._set_native_hint("set_above", True)
+        self._window_hints_initialized = True
 
-    def _cb_unrealize_event(self, user_data):
-        """ Gdk window destroyed """
+    def _disconnect_surface_signals(self):
+        for obj, handler in list(self._signal_handlers):
+            if isinstance(obj, Gdk.Surface):
+                obj.disconnect(handler)
+                self._signal_handlers.remove((obj, handler))
+        self._surface = None
+
+    def _cb_unrealize_event(self, *args):
+        self._disconnect_surface_signals()
+        self._window_hints_initialized = False
         self.update_unrealize_options()
 
     def update_unrealize_options(self):
-        if not config.xid_mode:   # not when embedding
+        if not config.xid_mode:
             self.set_decorated(config.window.window_decoration)
-
-            # Window type hints are an X11 ICCCM concept. On Wayland the role
-            # is filled by layer-shell's layer + namespace, set in __init__.
             if not self._is_layer_shell:
-                type_hint = config.quirks.get_window_type_hint(self)
-                self.set_type_hint(type_hint)
-                self._type_hint = type_hint
+                self._type_hint = config.quirks.get_window_type_hint(self)
+                if self.get_realized():
+                    self._set_native_hint("set_window_type_hint",
+                                          self._type_hint)
 
-    def update_window_options(self, startup = False):
-        if not config.xid_mode:   # not when embedding
+    def update_window_options(self, startup=False):
+        if config.xid_mode:
+            return
 
-            recreate = False
-
-            # Window decoration toggled?
-            decorated = config.window.window_decoration
-            if decorated != self.get_decorated():
+        recreate = False
+        if config.window.window_decoration != self.get_decorated():
+            recreate = True
+        if config.is_override_redirect() != self.get_override_redirect():
+            recreate = True
+        if not self._is_layer_shell:
+            type_hint = config.quirks.get_window_type_hint(self)
+            if type_hint != self._type_hint:
                 recreate = True
 
-            # Override redirect toggled?
-            ord = config.is_override_redirect()
-            if ord != self.get_override_redirect():
-                recreate = True
-
-            # Window type hint changed? (X11-only; layer-shell ignores hints)
-            if not self._is_layer_shell:
-                type_hint = config.quirks.get_window_type_hint(self)
-                if type_hint != self._type_hint:
-                    recreate = True
-
-            # (re-)create the gdk window?
-            if recreate:
-                self._recreate_window()
-
-            # Show the resize gripper?
-            if gtk_has_resize_grip_support():
-                if config.has_window_decoration():
-                    self.set_has_resize_grip(self._default_resize_grip)
-                else:
-                    self.set_has_resize_grip(False)
-
-            self.update_sticky_state()
+        if recreate and not startup:
+            self._recreate_window()
+        elif self.get_realized():
+            self._apply_window_hints()
+        self.update_sticky_state()
 
     def _recreate_window(self):
-        _logger.info("recreating window - window options changed")
-
-        visible = None
-        if self.get_realized(): # not starting up?
-            visible = self.is_visible()
-            self.hide()
+        """Recreate only the native surface; keep widget, layout and home rect."""
+        _logger.info("recreating native surface - window options changed")
+        visible = self.is_visible() if self.get_realized() else None
+        rect = self._window_rect.copy() if self._window_rect is not None else None
+        if visible is not None:
+            self.clear_struts()
+            Gtk.Window.set_visible(self, False)
             self.unrealize()
-
+            self._override_redirect = False
+            self._window_hints_initialized = False
         self.realize()
-
-        if not visible is None:
+        if rect is not None:
+            self._window_rect = rect
+            self.move_resize(*rect)
+        if visible is not None:
             Gtk.Window.set_visible(self, visible)
+
+    def set_override_redirect(self, value):
+        """WindowRectTracker compatibility; GTK4 exposes no public OR API."""
+        self._override_redirect = bool(value)
+        return self._set_native_hint("set_override_redirect",
+                                     self._override_redirect)
+
+    def stick(self):
+        self._sticky = True
+        return self._set_native_hint("set_sticky", True)
+
+    def unstick(self):
+        self._sticky = False
+        return self._set_native_hint("set_sticky", False)
+
+    def iconify(self):
+        # GTK4's Gtk.Window.minimize() is the portable request. The native
+        # fallback covers older GTK4/X11 combinations and WM quirks.
+        self.minimize()
+        self._iconified = True
+
+    def deiconify(self):
+        self.unminimize()
+        self._iconified = False
+        self.present()
 
     def update_sticky_state(self):
         if not config.xid_mode:
-            # Always on visible workspace?
             sticky = config.get_sticky_state()
             if self._sticky != sticky:
-                self._sticky = sticky
                 if sticky:
                     self.stick()
                 else:
                     self.unstick()
-
+                self._sticky = sticky
             if self.icp:
                 self.icp.update_sticky_state()
 
     def update_taskbar_hint(self):
         config.quirks.update_taskbar_hint(self)
 
-    def _on_configure_event(self, widget, event):
+    def _on_surface_layout(self, surface, width, height):
         self.update_window_rect()
         self.update_window_scaling_factor()
-
+        if self._window_rect is not None:
+            rect = Rect(self._window_rect.x, self._window_rect.y,
+                        width, height)
+        else:
+            rect = Rect(0, 0, width, height)
+        self._last_layout_rect = rect.copy()
         if _logger.isEnabledFor(logging.DEBUG):
-            _logger.debug(
-                "configure-event: event {}, allocated {}, "
-                "window {}, scaling factor {}"
-                .format(Rect(event.x, event.y, event.width, event.height),
-                        (self.get_allocated_width(),
-                        self.get_allocated_height()),
-                        self.get_rect(),
-                        config.window_scaling_factor))
+            _logger.debug("surface-layout: %s, allocated %sx%s, window %s, "
+                          "scaling factor %s", rect,
+                          self.get_allocated_width(),
+                          self.get_allocated_height(), self.get_rect(),
+                          config.window_scaling_factor)
+
+    def _on_configure_event(self, widget=None, event=None):
+        """Compatibility entry point; GTK4 callers use _on_surface_layout."""
+        surface = self._get_surface()
+        if surface is not None:
+            self._on_surface_layout(surface, surface.get_width(),
+                                    surface.get_height())
+
+    def _on_surface_monitor_changed(self, surface, monitor):
+        self.reset_monitor_workarea()
+        self.update_docking_monitor()
+        self.update_window_scaling_factor()
+
+    def _on_scale_factor_notify(self, widget, pspec):
+        self.update_window_scaling_factor()
 
     def update_window_scaling_factor(self, startup = False):
         """ check for changes to the window-scaling-factor """
@@ -473,6 +672,24 @@ class KbdWindowBase:
         if not self.get_mapped():
             return False
         return self._visible
+
+    def _on_visible_notify(self, widget, pspec):
+        # Gtk.Window.set_visible(True) maps asynchronously. Keep _visible in
+        # sync for auto-show and D-Bus even before the map signal arrives.
+        self._visible = bool(self.get_visible())
+
+    def _on_mapped_notify(self, widget, pspec=None):
+        mapped = self.get_mapped()
+        if mapped:
+            # GTK writes its own WM_HINTS while mapping; re-apply the
+            # accept-focus/user-time hints afterwards so the WM keeps the
+            # caret in the user's application and clicks don't focus the
+            # keyboard.
+            self._apply_window_hints()
+        if not mapped:
+            self._visible = False
+        else:
+            self._visible = bool(self.get_visible())
 
     def set_visible(self, visible):
         # Lazily show the window for smooth startup,
@@ -545,30 +762,36 @@ class KbdWindowBase:
             else:
                 self.icp.hide()
 
-    def _cb_visibility_notify(self, widget, event):
-        pass
+    def _cb_visibility_notify(self, widget, event=None):
+        self._on_mapped_notify(widget, None)
 
-    def _cb_window_state_event(self, widget, event):
-        """
-        This is the callback that gets executed when the user hides the
-        onscreen keyboard by using the minimize button in the decoration
-        of the window.
-        Fails to be called when iconifying in gnome-shell (Oneiric).
-        Fails to be called when iconifying in unity (Precise).
-        Still keep it around for sticky changes.
-        """
-        _logger.debug("window-state-event: {}, {}"
-                      .format(event.changed_mask, event.new_window_state))
+    def _on_toplevel_state_notify(self, surface, pspec):
+        state = surface.get_state()
+        old_state = self._last_toplevel_state
+        self._last_toplevel_state = state
+        _logger.debug("toplevel-state: old=%s, new=%s", old_state, state)
 
-        if event.changed_mask & Gdk.WindowState.MAXIMIZED:
-            self._maximized = bool(event.new_window_state & Gdk.WindowState.MAXIMIZED)
+        maximized = bool(state & Gdk.ToplevelState.MAXIMIZED)
+        if maximized != self._maximized:
+            self._maximized = maximized
 
-        if event.changed_mask & Gdk.WindowState.ICONIFIED:
-            self._iconified = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
-            self._on_iconification_state_changed(self._iconified)
+        iconified = bool(state & Gdk.ToplevelState.MINIMIZED)
+        if iconified != self._iconified:
+            self._iconified = iconified
+            self._on_iconification_state_changed(iconified)
 
-        if event.changed_mask & Gdk.WindowState.STICKY:
-            self._sticky = bool(event.new_window_state & Gdk.WindowState.STICKY)
+        sticky = bool(state & Gdk.ToplevelState.STICKY)
+        if sticky != self._sticky:
+            self._sticky = sticky
+
+    def _on_maximized_notify(self, widget, pspec):
+        self._maximized = bool(self.is_maximized())
+
+    def _cb_window_state_event(self, widget, event=None):
+        """Compatibility shim for old callers; state now comes from Gdk.Toplevel."""
+        surface = self._get_surface()
+        if surface is not None:
+            self._on_toplevel_state_notify(surface, None)
 
     def _on_iconification_state_changed(self, iconified):
             visible = not iconified
@@ -598,68 +821,16 @@ class KbdWindowBase:
         pass
 
     def do_set_gravity(self, edgeGravity):
-        '''
-        This will place the window on the edge corresponding to the edge gravity
-        '''
-        _logger.debug("Entered in do_set_gravity")
+        """Legacy gravity API backed by the GTK4 docking implementation."""
         self.edgeGravity = edgeGravity
-        width, height = self.get_size()
-
-        geom = self.get_screen().get_monitor_geometry(0)
-        eg = self.edgeGravity
-
-        x = 0
-        y = 0
-        if eg == Gdk.Gravity.SOUTH:
-            y = geom.height - height
-            y += 29 #to account for panel.
-
-        self.move(x, y)
-
-        GLib.idle_add(self.do_set_strut)
+        config.window.docking_edge = edgeGravity == Gdk.Gravity.SOUTH
+        self.update_docking(force_update=True)
+        return False
 
     def do_set_strut(self):
-        _logger.debug("Entered in do_set_strut")
-        propvals = [0,0,0,0,0,0,0,0,0,0,0,0]
-        """propvals = [0,#left
-                0, #right
-                0, #top
-                300,#bottom
-                0,#left_start_y
-                0,#left_end_y
-                0,#right_start_y
-                0,#right_end_y
-                0,#top_start_x
-                0,#top_end_x
-                0,#bottom_start_x
-                3000]#bottom_end_x"""
-
-        screen = self.get_screen()
-        biggestHeight = 0
-        for n in range(screen.get_n_monitors()):
-            tempHeight = screen.get_monitor_geometry(n).height
-            if biggestHeight < tempHeight:
-                biggestHeight = tempHeight
-
-        eg = self.edgeGravity
-        x, y = self.window.get_origin()
-
-        width,height = self.get_size()
-
-        if eg == Gdk.Gravity.NORTH:
-            propvals[2] = height + y
-            propvals[9] = width
-        elif eg == Gdk.Gravity.SOUTH and y != 0:
-            propvals[3] = biggestHeight - y
-            propvals[11] = width - 1
-
-            # tell window manager to not overlap buttons with maximized window
-            self.window.property_change("_NET_WM_STRUT_PARTIAL",
-                                        "CARDINAL",
-                                        32,
-                                        Gdk.PropMode.REPLACE,
-                                        propvals)
-        self.queue_resize_no_redraw()
+        self._set_docking_struts(True, config.window.docking_edge,
+                                 self.get_dock_expand())
+        return False
 
     def can_move_into_view(self):
         return not config.xid_mode and \
@@ -687,7 +858,6 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         self._realize_docking_time = None
 
         Gtk.Window.__init__(self,
-                            urgency_hint = False,
                             width_request=self.MINIMUM_SIZE,
                             height_request=self.MINIMUM_SIZE)
 
@@ -701,16 +871,15 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
 
         self._auto_position_poll_timer = Timer()
 
-        self.restore_window_rect(startup = True)
+        self.restore_window_rect(startup=True)
 
         self.connect("map",                     self._on_map_event)
         self.connect("unmap",                   self._on_unmap_event)
-        self.connect("delete-event", self._on_delete_event)
-        # Connect_after seems broken in Quantal, the callback is never called.
-        #self.connect_after("configure-event", self._on_configure_event_after)
+        self.connect("close-request", self._on_delete_event)
 
         self._osk_util.connect_root_property_notify(["_NET_WORKAREA",
-                                                     "_NET_CURRENT_DESKTOP"],
+                                                     "_NET_CURRENT_DESKTOP",
+                                                     "_NET_ACTIVE_WINDOW"],
                                                 self._on_root_property_notify)
 
         once = CallOnce(100).enqueue  # call at most once per 100ms
@@ -723,6 +892,7 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         config.window.dock_size_notify_add(dock_size_changed)
 
     def cleanup(self):
+        self.stop_auto_positioning()
         if self._configure_event_after_id:
             GLib.source_remove(self._configure_event_after_id)
             self._configure_event_after_id = None
@@ -776,8 +946,53 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             #          window and it is brought to the current desktop anyway.
             self._desktop_switch_count += 1
 
+        elif property == "_NET_ACTIVE_WINDOW":
+            self._track_active_window()
+
+    def _track_active_window(self):
+        """Remember the last focused window that isn't the keyboard."""
+        if config.xid_mode:
+            return
+        try:
+            active = self._osk_util.get_active_window()
+            xid = self._get_native_xid()
+            if active and xid and int(active) != int(xid):
+                self._last_other_active_window = int(active)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+
+    def restore_input_focus(self):
+        """
+        Give the X input focus back to the application the user was typing
+        in. DDE/KWin activates the keyboard on click even with WM_HINTS
+        input=False, which would otherwise deliver XTest keys to Onboard.
+        """
+        if config.xid_mode:
+            return
+        previous = self._last_other_active_window
+        if not previous:
+            return
+        try:
+            xid = self._get_native_xid()
+            active = self._osk_util.get_active_window()
+            if xid and active and int(active) == int(xid):
+                self._osk_util.set_input_focus(previous)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+
+    def _on_map_apply_hints(self, *args):
+        """Re-apply WM hints after GTK has written its own during mapping."""
+        self._apply_window_hints()
+
     def _on_map_event(self, user_data):
-        pass
+        # GTK4 rewrites WM_HINTS while mapping the surface, which would
+        # overwrite the input hint applied at realize time. Re-apply it so
+        # the keyboard never takes keyboard focus away from the target
+        # application.
+        if self._is_layer_shell or WaylandUtils.is_wayland():
+            return
+        self._set_native_hint("set_accept_focus", False)
+        self._set_native_hint("set_above", True)
 
     def _on_unmap_event(self, user_data):
         # Turn off struts in case this unmap is in response to
@@ -868,21 +1083,24 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         if self.keyboard_widget.was_moving():
             config.window.docking_enabled = False
 
-    def _on_configure_event(self, widget, event):
-        KbdWindowBase._on_configure_event(self, widget, event)
+    def _on_surface_layout(self, surface, width, height):
+        KbdWindowBase._on_surface_layout(self, surface, width, height)
 
         if not config.is_docking_enabled():
-            # Connect_after seems broken in Quantal, but we still need to
-            # get in after the default configure handler is done. Try to run
-            # _on_configure_event_after in an idle handler instead.
+            # Gtk4 layout replaces configure-event. Queue the user-position
+            # classifier until keyboard/layout handlers have run.
             if self._configure_event_after_id:
                 GLib.source_remove(self._configure_event_after_id)
-            self._configure_event_after_id = GLib.idle_add(self._on_configure_event_after, widget, event.copy())
+            self._configure_event_after_id = GLib.idle_add(
+                self._on_configure_event_after, surface)
 
-    def _on_configure_event_after(self, widget, event):
+    def _on_configure_event(self, widget=None, event=None):
+        KbdWindowBase._on_configure_event(self, widget, event)
+
+    def _on_configure_event_after(self, widget, event=None):
         self._configure_event_after_id = None
         """
-        Run this after KeyboardWidget's configure handler.
+        Run this after KeyboardWidget's layout handler.
         After resizing Keyboard.update_layout() has to be called before
         limit_position() or the window jumps when it was close
         to the opposite screen edge of the resize handle.
@@ -1317,11 +1535,10 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             self.assure_on_current_desktop()
             self.update_docking()
 
-    def on_screen_size_changed(self, screen):
-        """ Screen rotation, etc. """
+    def on_screen_size_changed(self, *args):
+        """Monitor rotation, hot-plug or workarea layout change."""
         if _logger.isEnabledFor(logging.DEBUG):
-            _logger.debug("on_screen_size_changed",
-                          screen.width(), screen.height())
+            _logger.debug("on_screen_size_changed: %r", args)
 
         if config.is_docking_enabled():
             # Can't correctly position the window while struts are active
@@ -1338,9 +1555,9 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
                 keyboard_widget.transition_visible_to(False, 0.0)
                 keyboard_widget.commit_transition()
 
-        WindowRectPersist.on_screen_size_changed(self, screen)
+        WindowRectPersist.on_screen_size_changed(self, *args)
 
-    def on_screen_size_changed_delayed(self, screen):
+    def on_screen_size_changed_delayed(self, *args):
         if config.is_docking_enabled():
             self._screen_resizing = False
             self.reset_monitor_workarea()
@@ -1440,6 +1657,11 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             if not enable:
                 WaylandUtils.set_exclusive_zone(self, 0)
                 WaylandUtils.clear_anchors(self)
+                if not config.is_docking_enabled():
+                    # Back to the floating keyboard: keep the same
+                    # bottom/left/right anchoring used at startup, otherwise
+                    # the surface stays unanchored and cannot be moved.
+                    WaylandUtils.set_anchor_bottom(self, expand=True)
                 self._current_struts = None
                 return
             rect = self.get_dock_rect()
@@ -1447,16 +1669,15 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
                 WaylandUtils.set_anchor_bottom(self, expand=expand)
             else:     # Top
                 WaylandUtils.set_anchor_top(self, expand=expand)
-            scale = config.window_scaling_factor or 1.0
-            WaylandUtils.set_exclusive_zone(self, int(rect.h * scale))
+            # gtk-layer-shell's exclusive zone is in surface-local (logical)
+            # units, the same units as rect.h; do not scale it.
+            WaylandUtils.set_exclusive_zone(self, max(1, int(round(rect.h))))
             self._current_struts = ("layer-shell", rect.h, edge, expand)
             return
 
-        win = self.get_window()
-        try:
-            xid = win.get_xid()  # requires GdkX11 import
-        except AttributeError:
-            # docking unavailable on Wayland (and gtk-layer-shell missing)
+        xid = self._get_native_xid()
+        if xid is None:
+            # Docking struts are X11-only; layer-shell handled above.
             return
 
         if not enable:
@@ -1464,7 +1685,6 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             return
 
         area, geom = self.get_docking_monitor_rects()
-        root = self.get_rootwin_rect()
 
         rect = self.get_dock_rect()
         top_start_x = top_end_x = 0
@@ -1486,9 +1706,11 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         struts = [0, 0, top, bottom, 0, 0, 0, 0,
                   top_start_x, top_end_x, bottom_start_x, bottom_end_x]
 
-        scale = config.window_scaling_factor
+        # osk.Struts expects physical X11 pixels. Scale only at this native
+        # boundary; all public docking rectangles remain in GTK logical pixels.
+        scale = config.window_scaling_factor or 1.0
         if scale != 1.0:
-            struts = [val * scale for val in struts]
+            struts = [int(round(val * scale)) for val in struts]
 
         self._apply_struts(xid, struts)
 
@@ -1547,112 +1769,224 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
 
         return hideout
 
-    def get_docking_monitor_rects(self):
-        screen = self.get_screen()
-        monitor = self.get_docking_monitor()
+    def _get_monitors(self):
+        display = self._get_display()
+        if display is None:
+            return []
+        model = display.get_monitors()
+        return [model.get_item(i) for i in range(model.get_n_items())]
 
+    def _get_primary_monitor_index(self):
+        monitors = self._get_monitors()
+        if not monitors:
+            return 0
+        display = self._get_display()
+        primary = None
+        try:
+            primary = display.get_primary_monitor()
+        except AttributeError:
+            pass
+        if primary is not None:
+            for i, monitor in enumerate(monitors):
+                if monitor == primary:
+                    return i
+        # GTK4 removed the public primary-monitor property. Prefer the X11
+        # backend's primary output when available, then the historical
+        # origin monitor, then the first output.
+        for i, monitor in enumerate(monitors):
+            geometry = monitor.get_geometry()
+            if geometry.x == 0 and geometry.y == 0:
+                return i
+        return 0
+
+    def _get_monitor_index_for_rect(self, rect):
+        monitors = self._get_monitors()
+        if not monitors:
+            return 0
+        best = 0
+        best_area = -1
+        for i, monitor in enumerate(monitors):
+            g = monitor.get_geometry()
+            intersection = rect.intersection(Rect(g.x, g.y, g.width, g.height))
+            area = max(0, intersection.w) * max(0, intersection.h)
+            if area > best_area:
+                best, best_area = i, area
+        return best
+
+    def get_docking_monitor_rects(self):
+        monitor = self.get_docking_monitor()
         area = self._monitor_workarea.get(monitor)
         if area is None:
             area = self.update_monitor_workarea(monitor)
-
-        geom = screen.get_monitor_geometry(monitor)
-        geom = Rect(geom.x, geom.y, geom.width, geom.height)
-
-        return area, geom
+        monitors = self._get_monitors()
+        if not monitors:
+            return area, area.copy()
+        monitor = min(max(0, int(monitor)), len(monitors) - 1)
+        g = monitors[monitor].get_geometry()
+        return area, Rect(g.x, g.y, g.width, g.height)
 
     def get_docking_monitor(self, force_update=False):
         if self._current_docking_monitor is None or force_update:
-            screen = self.get_screen()
+            monitors = self._get_monitors()
             docking_monitor = config.window.docking_monitor
-
             monitor = int(docking_monitor)
-            if monitor < 100:
-                if monitor < 0 or \
-                   monitor >= screen.get_n_monitors():
-                    docking_monitor = DockingMonitor.PRIMARY
+            if monitor < 100 and (monitor < 0 or monitor >= len(monitors)):
+                docking_monitor = DockingMonitor.PRIMARY
 
             if docking_monitor == DockingMonitor.ACTIVE:
-                monitor = self._get_monitor_at_active_window(screen)
+                monitor = self._get_monitor_at_active_window(self)
             elif docking_monitor == DockingMonitor.PRIMARY:
-                monitor = screen.get_primary_monitor()
+                monitor = self._get_primary_monitor_index()
+            if monitors:
+                monitor = min(max(0, int(monitor)), len(monitors) - 1)
+            else:
+                monitor = 0
         else:
             monitor = self._current_docking_monitor
         return monitor
 
-    @staticmethod
-    def _get_monitor_at_active_window(screen):
-        window = screen.get_active_window()
-        if window:
-            # Sometimes causes X error "BadDrawable" in Vivid for Francesco
-            Gdk.error_trap_push()
-            monitor = screen.get_monitor_at_window(window)
-            if Gdk.error_trap_pop():
-                monitor = screen.get_primary_monitor()
-        else:
-            monitor = screen.get_primary_monitor()
-        return monitor
+    def _get_monitor_at_active_window(self, unused_screen=None):
+        display = self._get_display()
+        if display is None:
+            return self._get_primary_monitor_index()
+        active_xid = None
+        try:
+            active_xid = self._osk_util.get_active_window()
+        except AttributeError:
+            pass
+        if active_xid:
+            try:
+                geometry = self._osk_util.get_window_geometry(active_xid)
+                return self._get_monitor_index_for_rect(Rect(*geometry))
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                pass
+        if self._window_rect is not None:
+            return self._get_monitor_index_for_rect(self._window_rect)
+        return self._get_primary_monitor_index()
 
     def reset_monitor_workarea(self):
         self._monitor_workarea = {}
 
     def update_monitor_workarea(self, monitor):
-        """
-        Save the workarea, so we don't have to
-        check all the time if our strut is already installed.
-        """
         area = self.get_monitor_workarea(monitor)
         self._monitor_workarea[monitor] = area
         return area
 
     def get_monitor_workarea(self, monitor_index):
-        display = Gdk.Display.get_default()
-        try:
-            # From Zesty, new in Gtk 3.22
-            monitor = display.get_monitor(monitor_index)
-            area = monitor.get_workarea()
-        except AttributeError:
-            # Around Xenial and below, deprecated and returning unexpected values in Zesty
-            screen = self.get_screen()
-            area = screen.get_monitor_workarea(monitor_index)
-
-        area = Rect(area.x, area.y, area.width, area.height)
-        return area
+        monitors = self._get_monitors()
+        if not monitors:
+            return self.get_rootwin_rect()
+        monitor_index = min(max(0, int(monitor_index)), len(monitors) - 1)
+        monitor = monitors[monitor_index]
+        # Gdk.Monitor.get_workarea() was removed in GTK4, but the X11
+        # backend's monitor object still implements it and returns the
+        # _NET_WORKAREA-adjusted rectangle in logical pixels. Fall back to
+        # the full monitor geometry on compositors without workareas.
+        get_workarea = getattr(monitor, "get_workarea", None)
+        if get_workarea is not None:
+            try:
+                wa = get_workarea()
+                return Rect(wa.x, wa.y, wa.width, wa.height)
+            except (AttributeError, TypeError):
+                pass
+        g = monitor.get_geometry()
+        return Rect(g.x, g.y, g.width, g.height)
 
     @staticmethod
     def get_rootwin_rect():
-        rootwin = Gdk.get_default_root_window()
-        return Rect.from_position_size(rootwin.get_position(),
-                                (rootwin.get_width(), rootwin.get_height()))
+        try:
+            return Rect(*osk.Util().get_root_geometry())
+        except AttributeError:
+            display = Gdk.Display.get_default()
+            if display is None:
+                return Rect()
+            model = display.get_monitors()
+            rects = []
+            for i in range(model.get_n_items()):
+                g = model.get_item(i).get_geometry()
+                rects.append(Rect(g.x, g.y, g.width, g.height))
+            if not rects:
+                return Rect()
+            return Rect.from_extents(min(r.left() for r in rects),
+                                     min(r.top() for r in rects),
+                                     max(r.right() for r in rects),
+                                     max(r.bottom() for r in rects))
 
     def assure_on_current_desktop(self):
-        """
-        Make sure the window is visible in the current desktop in OpenBox and
-        perhaps other WMs, except Compiz/Unity. Dbus Show() then makes Onboard
-        appear after switching desktop (LP: 1092166, Raring).
-        """
         if self._moved_desktop_switch_count != self._desktop_switch_count:
-            win = self.get_window()
-            if win:
-                win.move_to_current_desktop()
+            surface = self._get_x11_surface()
+            if surface is not None:
+                surface.move_to_current_desktop()
                 self._moved_desktop_switch_count = self._desktop_switch_count
 
     def raise_to_top(self):
-        win = self.get_window()
-        if win and self.is_visible():
-            win.raise_()
+        if self.is_visible():
+            if not self._set_native_hint("raise_window"):
+                self.present()
 
 
-class KbdPlugWindow(KbdWindowBase, WindowRectTracker, Gtk.Plug):
-    def __init__(self, keyboard_widget, icp = None):
-        Gtk.Plug.__init__(self)
+class KbdPlugWindow(KbdWindowBase, WindowRectTracker, Gtk.Window):
+    """GTK4 XEmbed client adapter.
+
+    GTK4 removed Gtk.Plug, but an X11 toplevel still has a real XID. This
+    class creates that native surface and exposes it through get_id(). The
+    XEmbed socket/embedder helper must XReparentWindow the returned XID and
+    implement _XEMBED messages/focus forwarding. Keeping that protocol in the
+    native helper avoids importing GTK3 and keeps this window a normal GTK4
+    widget until it is embedded.
+    """
+    def __init__(self, keyboard_widget, icp=None):
+        Gtk.Window.__init__(self)
         WindowRectTracker.__init__(self)
         KbdWindowBase.__init__(self, keyboard_widget, icp)
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.realize()
+        if self._get_native_xid() is None:
+            raise RuntimeError(
+                "XEmbed mode requires an X11 GdkSurface in GTK4; "
+                "the current display has no native X11 window")
+        # Gtk.Plug used to set _XEMBED_INFO implicitly; without it hosts
+        # (arctica-greeter, gnome-screensaver) don't treat the window as an
+        # XEmbed client. The XEMBED message/focus half is handled by the
+        # embedder helper.
+        try:
+            from Onboard.XEmbed import set_xembed_info
+            set_xembed_info(self.get_id(), True)
+        except Exception as e:
+            _logger.warning("Could not set _XEMBED_INFO: %s", e)
+        self.present()
 
-    def _on_configure_event(self, widget, event):
+    def _on_configure_event(self, widget=None, event=None):
         KbdWindowBase._on_configure_event(self, widget, event)
 
+    def get_id(self):
+        xid = self._get_native_xid()
+        if xid is None:
+            raise RuntimeError("XEmbed window is not realized on X11")
+        return int(xid)
+
+    def get_native_xid(self):
+        return self.get_id()
+
+    def get_xembed_socket_xid(self):
+        """Integration point for the external XEmbed socket helper.
+
+        Return the socket XID when supplied by the native embedder. None
+        means that the caller must still complete XReparentWindow/_XEMBED
+        setup; it is deliberately not confused with this window's own XID.
+        """
+        return getattr(self, "_xembed_socket_xid", None)
+
+    def set_xembed_socket_xid(self, socket_xid):
+        self._xembed_socket_xid = int(socket_xid) if socket_xid else None
+
     def toggle_visible(self):
-        pass
+        self.set_visible(not self.get_visible())
+
+    def is_visible(self):
+        # XEmbed visibility is controlled by the embedder after reparenting.
+        return bool(self.get_mapped() and self.get_visible())
 
 
 class WMQuirksDefault:
@@ -1671,14 +2005,14 @@ class WMQuirksDefault:
 
     @staticmethod
     def update_taskbar_hint(window):
-        window.set_skip_taskbar_hint(True)
+        window._set_native_hint("set_skip_taskbar", True)
 
     @staticmethod
     def get_window_type_hint(window):
         if config.is_docking_enabled():
-            return Gdk.WindowTypeHint.DOCK
+            return "dock"
         else:
-            return Gdk.WindowTypeHint.NORMAL
+            return "normal"
 
     @staticmethod
     def can_set_override_redirect(window):
@@ -1698,18 +2032,18 @@ class WMQuirksCompiz(WMQuirksDefault):
     def get_window_type_hint(window):
         if config.is_docking_enabled():
             # repel unity MT touch handles with DOCK, but we have OR enabled now
-            return Gdk.WindowTypeHint.NORMAL
+            return "normal"
         else:
             if config.is_force_to_top():
                 # NORMAL keeps Onboard on top of fullscreen firefox (LP: 1035578)
-                return Gdk.WindowTypeHint.NORMAL
+                return "normal"
             else:
                 if config.window.window_decoration:
                     # Keep showing the minimize button
-                    return Gdk.WindowTypeHint.NORMAL
+                    return "normal"
                 else:
                     # don't get resized by compiz's grid plugin (LP: 893644)
-                    return Gdk.WindowTypeHint.UTILITY
+                    return "utility"
 
     @staticmethod
     def can_set_override_redirect(window):
@@ -1764,7 +2098,8 @@ class WMQuirksMetacity(WMQuirksDefault):
 
     @staticmethod
     def update_taskbar_hint(window):
-        window.set_skip_taskbar_hint(config.xid_mode or \
-                                     config.is_force_to_top() or \
-                                     config.has_unhide_option())
+        window._set_native_hint("set_skip_taskbar",
+                                config.xid_mode or
+                                config.is_force_to_top() or
+                                config.has_unhide_option())
 

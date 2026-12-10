@@ -32,7 +32,7 @@ new distributions are always welcome too.
         # Install dependencies
         sudo apt install git build-essential python3-packaging python3-dev
         sudo apt install dh-python python3-distutils-extra devscripts pkg-config
-        sudo apt install libgtk-3-dev libxtst-dev libxkbfile-dev libdconf-dev libcanberra-dev
+        sudo apt install libgtk-4-dev libxtst-dev libxkbfile-dev libdconf-dev libcanberra-dev
         sudo apt install libhunspell-dev libudev-dev
         sudo apt install python3-gi-cairo
 
@@ -44,7 +44,7 @@ new distributions are always welcome too.
         sudo pacman -S onboard
         
         # Install dependencies
-        pacman -S base-devel git python-packaging python-distutils-extra dconf gtk3 \
+        pacman -S base-devel git python-packaging python-distutils-extra dconf gtk4 \
         libcanberra hunspell python-gobject gsettings-desktop-schemas \
         iso-codes python-cairo librsvg python-dbus dbus-glib
 
@@ -53,7 +53,7 @@ new distributions are always welcome too.
 ## Mageia:
         # Install dependencies
         urpmi git gcc-c++ lib64zlib-devel python3-distutils-extra
-        urpmi libgtk+3.0-devel libxtst-devel libxkbfile-devel libdconf-devel
+        urpmi lib64gtk4.0-devel libxtst-devel libxkbfile-devel libdconf-devel
         urpmi libhunspell-devel libcanberra-devel libpython3-devel intltool
         # more or less optional, but recommended for full functionality
         urpmi lib64atspi-gir2.0 at-spi2-core-qt python3-dbus qtatspi-plugin
@@ -63,9 +63,10 @@ new distributions are always welcome too.
 ## Fedora Xfce:
         # Install dependencies
         sudo dnf install python3-distutils-extra dconf-devel intltool
-        sudo dnf install libcanberra-devel libxkbfile-devel libXtst-devel
+        sudo dnf install gtk4-devel libcanberra-devel libxkbfile-devel libXtst-devel
         sudo dnf install hunspell-devel python3-devel intltool gcc-c++ gcc
         sudo dnf install 'pkgconfig(udev)' 'pkgconfig(libudev)'
+        sudo dnf install 'pkgconfig(wayland-client)' 'pkgconfig(xkbcommon)'
 
         Next step is "Build and Install from Source"
 
@@ -73,9 +74,10 @@ new distributions are always welcome too.
 ## openSUSE Xfce:
         # Install dependencies
         sudo zypper install python3-distutils-extra dconf-devel intltool
-        sudo zypper install libcanberra-devel libxkbfile-devel libXtst-devel
+        sudo zypper install gtk4-devel libcanberra-devel libxkbfile-devel libXtst-devel
         sudo zypper install hunspell-devel python3-devel intltool gcc-c++ gcc
         sudo zypper install 'pkgconfig(udev)' 'pkgconfig(libudev)'
+        sudo zypper install 'pkgconfig(wayland-client)' 'pkgconfig(xkbcommon)'
 
         Next step is "Build and Install from Source"
 

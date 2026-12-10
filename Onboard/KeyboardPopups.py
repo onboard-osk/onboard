@@ -28,14 +28,13 @@ from Onboard.Version import require_gi_versions
 require_gi_versions()
 from gi.repository          import Gdk, Gtk, Pango, PangoCairo
 
-from Onboard.utils          import Rect, roundrect_arc, Version
+from Onboard.utils          import Rect, roundrect_arc
 from Onboard.Timer          import Timer
 from Onboard.WindowUtils    import limit_window_position, \
                                    get_monitor_rects, \
                                    canvas_to_root_window_rect, \
                                    get_monitor_dimensions, \
-                                   WindowRectTracker, \
-                                   gtk_has_resize_grip_support
+                                   WindowRectTracker
 from Onboard.TouchInput     import TouchInput
 from Onboard                import KeyCommon
 from Onboard.Layout         import LayoutRoot, LayoutPanel
@@ -49,6 +48,21 @@ import Onboard.osk as osk
 import logging
 _logger = logging.getLogger(__name__)
 ###############
+
+_popup_css_provider = None
+
+
+def _install_popup_transparency_style(display):
+    global _popup_css_provider
+    if _popup_css_provider is None:
+        provider = Gtk.CssProvider()
+        provider.load_from_data(
+            b"*.onboard-transparent-popup { "
+            b"background-color: transparent; background-image: none; "
+            b"box-shadow: none; }")
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        _popup_css_provider = provider
 
 ### Config Singleton ###
 from Onboard.Config import Config
@@ -76,7 +90,7 @@ class TouchFeedback:
         if not key in self._visible_key_feedback_popups:  # not already shown?
             r = key.get_canvas_border_rect()
             root_rect = canvas_to_root_window_rect(view, r)
-            toplevel = view.get_toplevel()
+            toplevel = view.get_root()
 
             popup = self._get_free_key_feedback_popup()
             if popup is None:
@@ -87,8 +101,11 @@ class TouchFeedback:
 
             # Set window size
             w, h = self._get_popup_size(popup)
+            w, h = int(w), int(h)
             popup.set_default_size(w, h)
-            popup.resize(w, h)
+            popup.drawing_area.set_size_request(w, h)
+            x, y = popup.get_position()
+            WindowRectTracker.move_resize(popup, x, y, w, h)
 
             popup.set_key(key)
             popup.position_at(root_rect.x + root_rect.w * 0.5,
@@ -96,7 +113,7 @@ class TouchFeedback:
             popup.supports_alpha = view.supports_alpha
             if popup.supports_alpha:
                 popup.set_opacity(toplevel.get_opacity())
-            popup.show_all()
+            popup.present()
 
             self._visible_key_feedback_popups[key] = popup
 
@@ -110,10 +127,8 @@ class TouchFeedback:
                 del self._visible_key_feedback_popups[_key]
 
     def raise_all(self):
-        for key, popup in self._visible_key_feedback_popups.items():
-            win = popup.get_window()
-            if win:
-                win.raise_()
+        for popup in self._visible_key_feedback_popups.values():
+            popup.present()
 
     def _get_free_key_feedback_popup(self):
         """ Get a currently unused one from the pool of popups. """
@@ -126,8 +141,6 @@ class TouchFeedback:
         DEFAULT_POPUP_SIZE_MM = 18.0
         MAX_POPUP_SIZE_PX = 120.0  # fall-back if phys. monitor  size unavail.
 
-        gdk_win = window.get_window()
-
         w = config.keyboard.touch_feedback_size
         if w == 0:
             sz, sz_mm = get_monitor_dimensions(window)
@@ -135,11 +148,7 @@ class TouchFeedback:
                 default_size_mm = DEFAULT_POPUP_SIZE_MM
 
                 # scale for hires displays
-                if gdk_win:
-                    try:
-                        default_size_mm *= gdk_win.get_scale_factor() # from Gdk 3.10
-                    except AttributeError:
-                        pass
+                default_size_mm *= window.get_scale_factor()
 
                 w = sz[0] * default_size_mm / sz_mm[0]
             elif sz[0] > 0:
@@ -155,72 +164,102 @@ class KeyboardPopup(WindowRectTracker, Gtk.Window):
 
     def __init__(self, **window_args):
         self._opacity = 1.0
+        self._osk_util = osk.Util()
 
         WindowRectTracker.__init__(self)
-
-        args = {
-            "skip_taskbar_hint" : True,
-            "skip_pager_hint" : True,
-            "urgency_hint" : False,
-            "decorated" : False,
-            "accept_focus" : False,
-            "opacity" : 1.0,
-            "app_paintable" : True,
-        }
-
-        if gtk_has_resize_grip_support():
-            args["has_resize_grip"] = False
-
+        args = {"decorated": False}
         args.update(window_args)
-
         Gtk.Window.__init__(self, **args)
 
-        self.set_keep_above(True)
-
-        # use transparency if available)
-        screen = Gdk.Screen.get_default()
-        visual = screen.get_rgba_visual()
+        # GTK4 windows use widget focusability and native X11 hints.
+        self.set_focusable(False)
         self.supports_alpha = False
-        if visual:
-            self.set_visual(visual)
-
-            # Somehow Gtk 3.4 still needs these now deprecated calls
-            # for LayoutPopups, even though IconPalette and LabelPopups
-            # don't. Otherwise there will be a white background.
-            gtk_version = Version(Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION)
-            if gtk_version < Version(3, 18):  # Xenial doesn't need them
-                self.override_background_color(
-                    Gtk.StateFlags.NORMAL, Gdk.RGBA(0, 0, 0, 0))
+        display = self.get_display()
+        if display and display.is_rgba():
             self.supports_alpha = True
+            _install_popup_transparency_style(display)
+            self.add_css_class("onboard-transparent-popup")
+
+        self.connect("realize", self._on_surface_realized)
+
+    def _get_x11_surface(self):
+        surface = self.get_surface() if self.get_realized() else None
+        if surface is not None and hasattr(surface, "get_xid"):
+            return surface
+        return None
+
+    def get_xid(self):
+        """Return the popup's native XID for XInput hit-testing."""
+        surface = self._get_x11_surface()
+        return surface.get_xid() if surface is not None else 0
+
+    def _set_x11_hint(self, method, *args):
+        surface = self._get_x11_surface()
+        if surface is None:
+            return False
+        try:
+            getattr(self._osk_util, method)(surface.get_xid(), *args)
+            return True
+        except (AttributeError, RuntimeError, TypeError, ValueError) as e:
+            _logger.debug("osk.Util.%s could not be applied to popup: %s",
+                          method, e)
+            return False
+
+    def _set_x11_override_redirect(self):
+        if self._get_x11_surface() is None:
+            return False
+        self._override_redirect = True
+        return self._set_x11_hint("set_override_redirect", True)
+
+    def _set_x11_input_rect(self, x, y, width, height):
+        surface = self._get_x11_surface()
+        if surface is None:
+            return False
+        try:
+            self._osk_util.set_input_rect(surface, x, y, width, height)
+            return True
+        except (AttributeError, RuntimeError, TypeError, ValueError) as e:
+            _logger.debug("osk.Util.set_input_rect could not be applied to "
+                          "popup: %s", e)
+            return False
+
+    def _on_surface_realized(self, *_args):
+        # These helpers accept X11 surfaces only. Wayland surfaces have no XID,
+        # so positioning, stacking and input shaping remain compositor managed.
+        self._set_x11_hint("set_above", True)
+        self._set_x11_hint("set_accept_focus", False)
+        handler = getattr(self, "handle_realize_event", None)
+        if handler:
+            handler()
 
     def set_opacity(self, opacity):
-        """ Override deprecated Gtk function of the same name """
+        """Set the opacity used while rendering popup contents."""
         self._opacity = opacity
 
     def get_opacity(self):
-        """ Override deprecated Gtk function of the same name """
+        """Return the opacity used while rendering popup contents."""
         return self._opacity
 
-    def on_draw(self, widget, context):
+    def hide(self):
+        self.set_visible(False)
+
+    def on_draw(self, widget, context, width, height):
         raise NotImplementedError()
 
     def position_at(self, x, y, x_align, y_align):
-        """
-        Align the window with the given point.
-        x, y in root window coordinates.
-        """
+        """Align the window with the given point in root coordinates."""
         rect = Rect.from_position_size(self.get_position(), self.get_size())
         rect = rect.align_at_point(x, y, x_align, y_align)
         rect = self.limit_to_workarea(rect)
-        x, y = rect.get_position()
-
-        self.move(x, y)
+        WindowRectTracker.move_resize(self, rect.x, rect.y, rect.w, rect.h)
 
     def limit_to_workarea(self, rect):
+        monitor_rects = get_monitor_rects(self.get_display())
+        if not monitor_rects:
+            return rect
         visible_rect = Rect(0, 0, rect.w, rect.h)
-
         x, y = limit_window_position(rect.x, rect.y, visible_rect,
-                                     get_monitor_rects(self.get_screen()))
+                                     monitor_rects)
         return Rect(x, y, rect.w, rect.h)
 
 
@@ -230,31 +269,13 @@ class KeyboardPopupDrawable(KeyboardPopup):
     def __init__(self):
         super(KeyboardPopupDrawable,self).__init__()
 
-        # In Precise, directly drawing on the top level window has no effect.
-        # The Cairo target surface is correctly rendered, but somehow it
-        # doesn't become visible. Compositing or not doesn't matter.
-        # It's most likely an old issue with Gtk/Gdk. Later releases like
-        # Trusty, Vivid are unaffected.
-        # -> Create a widget we can successfully draw on anywhere.
         self.drawing_area = Gtk.DrawingArea()
-        self.add(self.drawing_area)
-        self.drawing_area.connect("draw", self.on_draw)
+        self.set_child(self.drawing_area)
+        self.drawing_area.set_draw_func(self.on_draw)
+        if self.supports_alpha:
+            self.drawing_area.add_css_class("onboard-transparent-popup")
 
-        # use transparency if available
-        screen = Gdk.Screen.get_default()
-        visual = screen.get_rgba_visual()
-        if visual:
-            self.drawing_area.set_visual(visual)
-
-            # Somehow Gtk 3.4 still needs these now deprecated calls
-            # for LayoutPopups, even though IconPalette and LabelPopups
-            # don't. Otherwise there will be a white background.
-            gtk_version = Version(Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION)
-            if gtk_version < Version(3, 18):  # Xenial doesn't need them
-                self.drawing_area.override_background_color(
-                    Gtk.StateFlags.NORMAL, Gdk.RGBA(0, 0, 0, 0))
-
-    def on_draw(self, widget, context):
+    def on_draw(self, widget, context, width, height):
         raise NotImplementedError()
 
 
@@ -266,27 +287,25 @@ class LabelPopup(KeyboardPopupDrawable):
     LABEL_MARGIN = 0.1
 
     _pango_layout = None
-    _osk_util = osk.Util()
 
     def __init__(self):
         KeyboardPopupDrawable.__init__(self)
         self._key = None
         self.connect("realize", self._on_realize_event)
 
-    def _on_realize_event(self, user_data):
-        self.set_override_redirect(True)
+    def _on_realize_event(self, *_args):
+        self._set_x11_override_redirect()
 
-        # set minimal input shape for the popup to become click-through
-        win = self.get_window()
-        self._osk_util.set_input_rect(win, 0, 0, 1, 1)
+        # Keep the label popup click-through on X11. Wayland input regions are
+        # compositor managed and this X11-only helper is skipped there.
+        self._set_x11_input_rect(0, 0, 1, 1)
 
-    def on_draw(self, widget, context):
+    def on_draw(self, widget, context, width, height):
         global popup_fill_color, popup_label_color
         if not LabelPopup._pango_layout:
-            LabelPopup._pango_layout = Pango.Layout(context=Gdk.pango_context_get())
+            LabelPopup._pango_layout = widget.create_pango_layout("")
 
-        rect = Rect(0, 0, self.get_allocated_width(),
-                          self.get_allocated_height())
+        rect = Rect(0, 0, width, height)
         content_rect = Rect(rect.x, rect.y, rect.w,
                             rect.h - rect.h * self.ARROW_HEIGHT)
         arrow_rect   = Rect(rect.x, content_rect.bottom(), rect.w,
@@ -410,6 +429,8 @@ class LabelPopup(KeyboardPopupDrawable):
                     popup_label_color = label_rgb + [label_opacity]
                     popup_color_scheme_name = key.color_scheme.name
         self._key = key
+        if key:
+            self.queue_draw()
 
 
 class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
@@ -427,6 +448,10 @@ class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
         TouchInput.__init__(self)
 
         self.connect("destroy", self._on_destroy_event)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self.on_enter_notify)
+        motion.connect("leave", self.on_leave_notify)
+        self.add_controller(motion)
 
         self._close_timer = Timer()
         self.start_close_timer()
@@ -439,8 +464,9 @@ class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
 
         LayoutView.cleanup(self)  # deregister from keyboard
 
-    def get_toplevel(self):
-        return self
+    def get_xid(self):
+        # TouchInput's XInput path needs the realized toplevel's native XID.
+        return KeyboardPopup.get_xid(self)
 
     def set_layout(self, layout, frame_width):
         self._layout = layout
@@ -465,16 +491,18 @@ class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
         return self._drag_selected
 
     def handle_realize_event(self):
-        self.set_override_redirect(True)
+        self._set_x11_override_redirect()
         super(LayoutPopup, self).handle_realize_event()
 
     def _on_destroy_event(self, user_data):
         self.cleanup()
 
-    def on_enter_notify(self, widget, event):
+    # Called both by the GTK4 motion controller (controller, x, y) and by
+    # InputEventSource (widget, event); accept either signature.
+    def on_enter_notify(self, controller, x=None, y=None):
         self.stop_close_timer()
 
-    def on_leave_notify(self, widget, event):
+    def on_leave_notify(self, controller, *args):
         self.start_close_timer()
 
     def on_input_sequence_begin(self, sequence):
@@ -509,10 +537,10 @@ class LayoutPopup(KeyboardPopupDrawable, LayoutView, TouchInput):
         else:
             self.close_window()
 
-    def on_draw(self, widget, context):
+    def on_draw(self, widget, context, width, height):
         context.push_group()
 
-        LayoutView.draw(self, widget, context)
+        LayoutView.draw(self, context)
 
         context.pop_group_to_source()
         context.paint_with_alpha(self._opacity)
@@ -713,47 +741,41 @@ class LayoutBuilderAlternatives(LayoutBuilderKeySequence):
 class PendingSeparatorPopup(KeyboardPopupDrawable):
     """ Ephemeral popup displaying the pending word separator. """
 
-    _osk_util = osk.Util()
-
     def __init__(self):
         KeyboardPopupDrawable.__init__(self)
         self.connect("realize", self._on_realize_event)
         self._visible = False
 
     def show_at(self, view, character_rect):
-        toplevel = view.get_toplevel()
+        toplevel = view.get_root()
 
         self.set_transient_for(toplevel)
         self.realize()
 
-        x, y, w, h = character_rect
+        x, y, w, h = (int(value) for value in character_rect)
         self.set_default_size(w, h)
-        self.resize(w, h)
-        self.move(x, y)
+        self.drawing_area.set_size_request(w, h)
+        WindowRectTracker.move_resize(self, x, y, w, h)
 
         self.supports_alpha = view.supports_alpha
         if self.supports_alpha:
             self.set_opacity(toplevel.get_opacity())
-        self.show_all()
+        self.present()
         self._visible = True
 
     def hide(self):
-        KeyboardPopupDrawable.hide(self)
+        self.set_visible(False)
         self._visible = False
 
     def is_visible(self):
         return self._visible
 
-    def _on_realize_event(self, user_data):
-        self.set_override_redirect(True)
+    def _on_realize_event(self, *_args):
+        self._set_x11_override_redirect()
+        self._set_x11_input_rect(0, 0, 1, 1)
 
-        # set minimal input shape for the popup to become click-through
-        win = self.get_window()
-        self._osk_util.set_input_rect(win, 0, 0, 1, 1)
-
-    def on_draw(self, widget, cr):
-        rect = Rect(0, 0,
-                    self.get_allocated_width(), self.get_allocated_height())
+    def on_draw(self, widget, cr, width, height):
+        rect = Rect(0, 0, width, height)
 
         fill_rgba = (1.0, 0.5, 0.5, 0.2)
         stroke_rgba = (1.0, 0.5, 0.5, 0.7)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <requires lib="gtk+" version="3.0"/>
+  <requires lib="gtk" version="4.0"/>
   <object class="GtkAdjustment" id="_background_gradient_adjustment">
     <property name="upper">100</property>
     <property name="step_increment">1</property>
@@ -58,92 +58,84 @@
     </columns>
   </object>
   <object class="GtkDialog" id="customize_theme_dialog">
+    <property name="default-widget">close_button</property>
     <property name="can_focus">False</property>
-    <property name="border_width">5</property>
     <property name="title" translatable="yes">Customize Theme</property>
     <property name="resizable">False</property>
     <property name="modal">True</property>
-    <property name="window_position">center-on-parent</property>
     <property name="default_width">350</property>
     <property name="default_height">400</property>
     <property name="destroy_with_parent">True</property>
-    <property name="type_hint">dialog</property>
     <signal name="response" handler="on_response" swapped="no"/>
-    <child internal-child="vbox">
+    <child internal-child="content_area">
       <object class="GtkBox" id="dialog-vbox2">
+        <property name="margin-start">5</property>
+        <property name="margin-end">5</property>
+        <property name="margin-top">5</property>
+        <property name="margin-bottom">5</property>
         <property name="visible">True</property>
         <property name="can_focus">False</property>
         <property name="orientation">vertical</property>
         <property name="spacing">2</property>
         <child internal-child="action_area">
-          <object class="GtkButtonBox" id="dialog-action_area1">
+          <object class="GtkBox" id="dialog-action_area1">
+            <property name="halign">end</property>
+            <property name="spacing">6</property>
             <property name="visible">True</property>
             <property name="can_focus">False</property>
-            <property name="layout_style">end</property>
             <child>
               <object class="GtkButton" id="revert_button">
+                <property name="halign">center</property>
                 <property name="label" translatable="yes" context="Label of the revert button of the theme settings dialog.">_Revert</property>
                 <property name="visible">True</property>
                 <property name="can_focus">True</property>
                 <property name="receives_default">False</property>
                 <property name="use_underline">True</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">False</property>
-                <property name="pack_type">end</property>
-                <property name="position">0</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton" id="close_button">
+                <property name="halign">center</property>
                 <property name="label" translatable="yes" context="Label of the close button of the theme settings dialog.">_Close</property>
                 <property name="visible">True</property>
                 <property name="can_focus">True</property>
-                <property name="can_default">True</property>
-                <property name="has_default">True</property>
                 <property name="receives_default">True</property>
                 <property name="use_underline">True</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">False</property>
-                <property name="pack_type">end</property>
-                <property name="position">1</property>
-              </packing>
             </child>
           </object>
-          <packing>
-            <property name="expand">False</property>
-            <property name="fill">True</property>
-            <property name="pack_type">end</property>
-            <property name="position">1</property>
-          </packing>
         </child>
         <child>
           <object class="GtkNotebook" id="theme_notebook">
+            <property name="margin-start">5</property>
+            <property name="margin-end">5</property>
+            <property name="margin-top">5</property>
+            <property name="margin-bottom">5</property>
+            <property name="vexpand">True</property>
             <property name="visible">True</property>
             <property name="can_focus">True</property>
-            <property name="border_width">5</property>
             <signal name="switch-page" handler="on_theme_notebook_switch_page" swapped="no"/>
             <child>
               <object class="GtkBox" id="box4">
+                <property name="margin-start">9</property>
+                <property name="margin-end">9</property>
+                <property name="margin-top">9</property>
+                <property name="margin-bottom">9</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
-                <property name="border_width">9</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">12</property>
                 <child>
                   <object class="GtkFrame" id="frame1">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkBox" id="box1">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="orientation">vertical</property>
                         <property name="spacing">6</property>
@@ -153,11 +145,6 @@
                             <property name="can_focus">False</property>
                             <signal name="changed" handler="on_color_scheme_combobox_changed" swapped="no"/>
                           </object>
-                          <packing>
-                            <property name="expand">False</property>
-                            <property name="fill">True</property>
-                            <property name="position">0</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -175,23 +162,18 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkFrame" id="frame7">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid6">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">6</property>
                         <property name="column_spacing">6</property>
@@ -206,13 +188,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_background_gradient_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label12"/>
+                              <relation name="labelled-by">label12</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label12">
@@ -222,13 +200,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="background_gradient_scale"/>
+                              <relation name="label-for">background_gradient_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -244,23 +218,18 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">1</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkFrame" id="frame8">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid7">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">6</property>
                         <property name="column_spacing">6</property>
@@ -275,13 +244,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_key_gradient_direction_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label25"/>
+                              <relation name="labelled-by">label25</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label25">
@@ -291,13 +256,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_gradient_direction_scale"/>
+                              <relation name="label-for">key_gradient_direction_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -313,11 +274,6 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">2</property>
-                  </packing>
                 </child>
                 <child>
                   <placeholder/>
@@ -330,28 +286,28 @@
                 <property name="can_focus">False</property>
                 <property name="label" translatable="yes">Keyboard</property>
               </object>
-              <packing>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
             <child>
               <object class="GtkBox" id="box2">
+                <property name="margin-start">9</property>
+                <property name="margin-end">9</property>
+                <property name="margin-top">9</property>
+                <property name="margin-bottom">9</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
-                <property name="border_width">9</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">9</property>
                 <child>
                   <object class="GtkFrame" id="frame2">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid4">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">6</property>
                         <property name="column_spacing">6</property>
@@ -364,13 +320,9 @@
                             <property name="mnemonic_widget">key_style_combobox</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_style_combobox"/>
+                              <relation name="label-for">key_style_combobox</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label17">
@@ -380,13 +332,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_roundness_scale"/>
+                              <relation name="label-for">key_roundness_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkComboBox" id="key_style_combobox">
@@ -395,13 +343,9 @@
                             <property name="hexpand">True</property>
                             <signal name="changed" handler="on_key_style_combobox_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label14"/>
+                              <relation name="labelled-by">label14</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScale" id="key_roundness_scale">
@@ -414,13 +358,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_key_roundness_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label17"/>
+                              <relation name="labelled-by">label17</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label6">
@@ -430,13 +370,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_size_scale"/>
+                              <relation name="label-for">key_size_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">2</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScale" id="key_size_scale">
@@ -449,13 +385,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_key_size_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label6"/>
+                              <relation name="labelled-by">label6</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">2</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label4">
@@ -465,13 +397,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_size_scale"/>
+                              <relation name="label-for">key_size_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">3</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScale" id="key_stroke_width_scale">
@@ -484,13 +412,9 @@
                             <property name="digits">0</property>
                             <property name="value_pos">right</property>
                             <accessibility>
-                              <relation type="labelled-by" target="label6"/>
+                              <relation name="labelled-by">label6</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">3</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -506,23 +430,18 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkFrame" id="frame3">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkBox" id="gradients_box">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <child>
                           <object class="GtkGrid" id="grid3">
@@ -538,13 +457,9 @@
                                 <property name="use_underline">True</property>
                                 <property name="xalign">0</property>
                                 <accessibility>
-                                  <relation type="label-for" target="key_fill_gradient_scale"/>
+                                  <relation name="label-for">key_fill_gradient_scale</relation>
                                 </accessibility>
                               </object>
-                              <packing>
-                                <property name="left_attach">0</property>
-                                <property name="top_attach">0</property>
-                              </packing>
                             </child>
                             <child>
                               <object class="GtkLabel" id="label3">
@@ -554,13 +469,9 @@
                                 <property name="use_underline">True</property>
                                 <property name="xalign">0</property>
                                 <accessibility>
-                                  <relation type="labelled-by" target="key_stroke_gradient_scale"/>
+                                  <relation name="labelled-by">key_stroke_gradient_scale</relation>
                                 </accessibility>
                               </object>
-                              <packing>
-                                <property name="left_attach">0</property>
-                                <property name="top_attach">1</property>
-                              </packing>
                             </child>
                             <child>
                               <object class="GtkScale" id="key_fill_gradient_scale">
@@ -573,13 +484,9 @@
                                 <property name="value_pos">right</property>
                                 <signal name="value-changed" handler="on_key_fill_gradient_value_changed" swapped="no"/>
                                 <accessibility>
-                                  <relation type="labelled-by" target="label2"/>
+                                  <relation name="labelled-by">label2</relation>
                                 </accessibility>
                               </object>
-                              <packing>
-                                <property name="left_attach">1</property>
-                                <property name="top_attach">0</property>
-                              </packing>
                             </child>
                             <child>
                               <object class="GtkScale" id="key_stroke_gradient_scale">
@@ -592,20 +499,11 @@
                                 <property name="value_pos">right</property>
                                 <signal name="value-changed" handler="on_key_stroke_gradient_value_changed" swapped="no"/>
                                 <accessibility>
-                                  <relation type="labelled-by" target="label3"/>
+                                  <relation name="labelled-by">label3</relation>
                                 </accessibility>
                               </object>
-                              <packing>
-                                <property name="left_attach">1</property>
-                                <property name="top_attach">1</property>
-                              </packing>
                             </child>
                           </object>
-                          <packing>
-                            <property name="expand">False</property>
-                            <property name="fill">True</property>
-                            <property name="position">0</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -621,23 +519,18 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">1</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkFrame" id="frame6">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid5">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">6</property>
                         <property name="column_spacing">6</property>
@@ -649,13 +542,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_shadow_strength_scale"/>
+                              <relation name="label-for">key_shadow_strength_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScale" id="key_shadow_strength_scale">
@@ -668,13 +557,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_key_shadow_strength_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label8"/>
+                              <relation name="labelled-by">label8</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label15">
@@ -684,13 +569,9 @@
                             <property name="use_underline">True</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="key_shadow_size_scale"/>
+                              <relation name="label-for">key_shadow_size_scale</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScale" id="key_shadow_size_scale">
@@ -703,13 +584,9 @@
                             <property name="value_pos">right</property>
                             <signal name="value-changed" handler="on_key_shadow_size_value_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label15"/>
+                              <relation name="labelled-by">label15</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -725,16 +602,8 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">2</property>
-                  </packing>
                 </child>
               </object>
-              <packing>
-                <property name="position">1</property>
-              </packing>
             </child>
             <child type="tab">
               <object class="GtkLabel" id="label7">
@@ -742,29 +611,28 @@
                 <property name="can_focus">False</property>
                 <property name="label" translatable="yes">Keys</property>
               </object>
-              <packing>
-                <property name="position">1</property>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
             <child>
               <object class="GtkBox" id="box3">
+                <property name="margin-start">9</property>
+                <property name="margin-end">9</property>
+                <property name="margin-top">9</property>
+                <property name="margin-bottom">9</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
-                <property name="border_width">9</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">9</property>
                 <child>
                   <object class="GtkFrame" id="frame4">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid2">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">12</property>
                         <property name="column_spacing">6</property>
@@ -777,13 +645,9 @@
                             <property name="mnemonic_widget">font_combobox</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="font_combobox"/>
+                              <relation name="label-for">font_combobox</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label22">
@@ -795,13 +659,9 @@
                             <property name="xalign">0</property>
                             <property name="yalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="font_attributes_view"/>
+                              <relation name="label-for">font_attributes_view</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkComboBox" id="font_combobox">
@@ -810,21 +670,17 @@
                             <property name="hexpand">True</property>
                             <signal name="changed" handler="on_font_combobox_changed" swapped="no"/>
                             <accessibility>
-                              <relation type="labelled-by" target="label19"/>
+                              <relation name="labelled-by">label19</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkScrolledWindow" id="scrolledwindow2">
+                            <property name="has-frame">True</property>
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="hexpand">True</property>
                             <property name="vexpand">True</property>
-                            <property name="shadow_type">in</property>
                             <child>
                               <object class="GtkTreeView" id="font_attributes_view">
                                 <property name="visible">True</property>
@@ -834,15 +690,11 @@
                                   <object class="GtkTreeSelection" id="treeview-selection"/>
                                 </child>
                                 <accessibility>
-                                  <relation type="labelled-by" target="label22"/>
+                                  <relation name="labelled-by">label22</relation>
                                 </accessibility>
                               </object>
                             </child>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -858,23 +710,18 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkFrame" id="frame5">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="grid1">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
                         <property name="row_spacing">12</property>
                         <property name="column_spacing">6</property>
@@ -886,14 +733,8 @@
                             <property name="receives_default">False</property>
                             <property name="hexpand">True</property>
                             <property name="use_underline">True</property>
-                            <property name="xalign">0</property>
-                            <property name="draw_indicator">True</property>
                             <signal name="toggled" handler="on_superkey_label_size_checkbutton_toggled" swapped="no"/>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label21">
@@ -904,13 +745,9 @@
                             <property name="mnemonic_widget">superkey_label_combobox</property>
                             <property name="xalign">0</property>
                             <accessibility>
-                              <relation type="label-for" target="superkey_label_combobox"/>
+                              <relation name="label-for">superkey_label_combobox</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkComboBox" id="superkey_label_combobox">
@@ -934,13 +771,9 @@
                               </object>
                             </child>
                             <accessibility>
-                              <relation type="labelled-by" target="label21"/>
+                              <relation name="labelled-by">label21</relation>
                             </accessibility>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <placeholder/>
@@ -959,16 +792,8 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">1</property>
-                  </packing>
                 </child>
               </object>
-              <packing>
-                <property name="position">2</property>
-              </packing>
             </child>
             <child type="tab">
               <object class="GtkLabel" id="label10">
@@ -976,31 +801,30 @@
                 <property name="can_focus">False</property>
                 <property name="label" translatable="yes">Labels</property>
               </object>
-              <packing>
-                <property name="position">2</property>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
             <child>
               <object class="GtkBox" id="colors_box">
+                <property name="margin-start">9</property>
+                <property name="margin-end">9</property>
+                <property name="margin-top">9</property>
+                <property name="margin-bottom">9</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
-                <property name="border_width">9</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">9</property>
                 <child>
                   <object class="GtkFrame" id="colors_frame">
+                    <property name="css-classes">["flat"]</property>
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
                     <property name="label_xalign">0</property>
-                    <property name="shadow_type">none</property>
                     <child>
                       <object class="GtkGrid" id="color_grid">
                         <property name="visible">True</property>
                         <property name="can_focus">False</property>
-                        <property name="margin_left">12</property>
+                        <property name="margin-start">12</property>
                         <property name="margin_top">6</property>
-                        <property name="margin_right">12</property>
+                        <property name="margin-end">12</property>
                         <property name="margin_bottom">6</property>
                         <property name="row_spacing">6</property>
                         <property name="column_spacing">12</property>
@@ -1018,16 +842,8 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
               </object>
-              <packing>
-                <property name="position">3</property>
-              </packing>
             </child>
             <child type="tab">
               <object class="GtkLabel" id="colors_tab_label">
@@ -1035,17 +851,8 @@
                 <property name="can_focus">False</property>
                 <property name="label" translatable="yes">Colors</property>
               </object>
-              <packing>
-                <property name="position">3</property>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
           </object>
-          <packing>
-            <property name="expand">True</property>
-            <property name="fill">True</property>
-            <property name="position">0</property>
-          </packing>
         </child>
       </object>
     </child>

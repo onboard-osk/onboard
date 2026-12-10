@@ -21,11 +21,13 @@
 #include "osk_module.h"
 
 #include <signal.h>
+#include <limits.h>
 #include <glib-unix.h>
 
-#include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/shape.h>
 
 #ifdef USE_LANGUAGE_CLASSIFIER
 #include <textcat.h>
@@ -35,7 +37,6 @@
 typedef struct {
     PyObject_HEAD
 
-    GdkDisplay *display;
     Atom atom_net_active_window;
 #ifdef __FreeBSD__
 #ifndef _NSIG
@@ -48,9 +49,15 @@ typedef struct {
     Atom* watched_root_properties;
     int  num_watched_root_properties;
     PyObject* root_property_callback;
+    gboolean keep_on_top_filter_installed;
+    gboolean root_property_filter_installed;
 } OskUtil;
 
 static Display* get_x_display(OskUtil* util);
+static gboolean event_filter_keep_windows_on_top (XEvent *event,
+                                                  gpointer user_data);
+static gboolean event_filter_root_property_notify (XEvent *event,
+                                                   gpointer user_data);
 
 OSK_REGISTER_TYPE(OskUtil, osk_util, "Util")
 
@@ -58,7 +65,6 @@ static int
 osk_util_init (OskUtil *util, PyObject *args, PyObject *kwds)
 {
     Display* xdisplay;
-    util->display = gdk_display_get_default ();
     xdisplay = get_x_display(util);
     if (xdisplay) // not on wayland?
     {
@@ -73,6 +79,11 @@ static void
 osk_util_dealloc (OskUtil *util)
 {
     gsize i;
+
+    if (util->keep_on_top_filter_installed)
+        osk_x_remove_event_filter (event_filter_keep_windows_on_top, util);
+    if (util->root_property_filter_installed)
+        osk_x_remove_event_filter (event_filter_root_property_notify, util);
 
     for (i=0; i<G_N_ELEMENTS(util->signal_callbacks); i++)
     {
@@ -94,9 +105,8 @@ osk_util_dealloc (OskUtil *util)
 static Display*
 get_x_display (OskUtil* util)
 {
-    if (GDK_IS_X11_DISPLAY (util->display)) // not on wayland?
-        return GDK_DISPLAY_XDISPLAY (util->display);
-    return NULL;
+    (void) util;
+    return osk_x_get_display ();
 }
 
 static PyObject *
@@ -188,28 +198,78 @@ osk_util_set_unix_signal_handler (PyObject *self, PyObject *args)
 }
 
 
+static PyObject *
+get_gtk4_surface (PyObject *object)
+{
+    PyObject *surface = NULL;
+    PyObject *native = NULL;
+
+    if (!object || object == Py_None)
+        Py_RETURN_NONE;
+
+    /* A Gdk.Surface (or a compatible native-handle wrapper) is accepted
+     * directly.  Otherwise unwrap Gtk.Widget.get_surface(), with get_native()
+     * as a fallback for widgets whose own surface is NULL. */
+    if (PyObject_HasAttrString (object, "get_xid"))
+    {
+        Py_INCREF (object);
+        return object;
+    }
+
+    surface = PyObject_CallMethod (object, "get_surface", NULL);
+    if (!surface)
+    {
+        if (!PyErr_ExceptionMatches (PyExc_AttributeError))
+            return NULL;
+        PyErr_Clear ();
+    }
+
+    if (!surface)
+    {
+        native = PyObject_CallMethod (object, "get_native", NULL);
+        if (!native)
+        {
+            PyErr_Clear ();
+            Py_RETURN_NONE;
+        }
+        surface = PyObject_CallMethod (native, "get_surface", NULL);
+        Py_DECREF (native);
+    }
+
+    if (!surface)
+        return NULL;
+    return surface;
+}
+
 static Window
-get_xid_of_gtkwidget(PyObject* widget)
+get_xid_of_gtkwidget (PyObject *widget)
 {
     Window xid = None;
-    if (widget)
+    PyObject *surface;
+    PyObject *value;
+
+    if (!widget || widget == Py_None)
+        return None;
+    if (PyLong_Check (widget))
+        return (Window) PyLong_AsUnsignedLong (widget);
+
+    surface = get_gtk4_surface (widget);
+    if (!surface || surface == Py_None)
+        goto done;
+    if (!PyObject_HasAttrString (surface, "get_xid"))
+        goto done;
+
+    value = PyObject_CallMethod (surface, "get_xid", NULL);
+    if (value)
     {
-        PyObject* gdk_win = PyObject_CallMethod(widget, "get_window", NULL);
-        if (gdk_win)
-        {
-            if (gdk_win != Py_None)
-            {
-                PyObject* _xid = PyObject_CallMethod(gdk_win,
-                                                    "get_xid", NULL);
-                if (_xid)
-                {
-                    xid = (Window)PyLong_AsLong(_xid);
-                    Py_DECREF(_xid);
-                }
-            }
-            Py_DECREF(gdk_win);
-        }
+        xid = (Window) PyLong_AsUnsignedLong (value);
+        Py_DECREF (value);
     }
+
+done:
+    Py_XDECREF (surface);
+    if (PyErr_Occurred ())
+        PyErr_Clear ();
     return xid;
 }
 
@@ -228,9 +288,14 @@ osk_util_get_active_window (OskUtil* util)
     gulong nleft;
     guchar *data = NULL;
 
-    Window root = DefaultRootWindow (xdisplay);
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (xdisplay);
-    gdk_x11_display_error_trap_push (gdk_display);
+    Window root;
+    OskXErrorTrap trap;
+
+    if (!xdisplay)
+        return None;
+    root = DefaultRootWindow (xdisplay);
+
+    osk_x_error_trap_push (&trap, xdisplay);
     if (XGetWindowProperty (xdisplay, root,
                 util->atom_net_active_window,
                 0, 1, False, XA_WINDOW,
@@ -246,7 +311,7 @@ osk_util_get_active_window (OskUtil* util)
         }
     }
 
-    if (gdk_x11_display_error_trap_pop (gdk_display))
+    if (osk_x_error_trap_pop (&trap))
         result = None;
 
     if (data)
@@ -272,10 +337,10 @@ raise_windows_to_top (OskUtil *util)
         int ret;
 
         // Is the active window unity dash or unity-2d dash?
-        GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (xdisplay);
-        gdk_x11_display_error_trap_push (gdk_display);
+        OskXErrorTrap trap;
+        osk_x_error_trap_push (&trap, xdisplay);
         ret = XGetWMName(xdisplay, active_xid, &text_prop);
-        if (!gdk_x11_display_error_trap_pop (gdk_display) && ret)
+        if (!osk_x_error_trap_pop (&trap) && ret)
         {
             if (// Precise
                 strcmp((char*)text_prop.value, "launcher") == 0 ||
@@ -315,13 +380,11 @@ raise_windows_to_top (OskUtil *util)
     }
 }
 
-static GdkFilterReturn
-event_filter_keep_windows_on_top (GdkXEvent *gdk_xevent,
-                                  GdkEvent  *gdk_event,
-                                  OskUtil   *util)
+static gboolean
+event_filter_keep_windows_on_top (XEvent *event, gpointer user_data)
 {
+    OskUtil *util = user_data;
     PyGILState_STATE state = PyGILState_Ensure();
-    XEvent *event = gdk_xevent;
 
     if (event->type == PropertyNotify)
     {
@@ -334,7 +397,7 @@ event_filter_keep_windows_on_top (GdkXEvent *gdk_xevent,
 
     PyGILState_Release(state);
 
-    return GDK_FILTER_CONTINUE;
+    return G_SOURCE_CONTINUE;
 }
 
 static PyObject *
@@ -342,7 +405,6 @@ osk_util_keep_windows_on_top (PyObject *self, PyObject *args)
 {
     OskUtil *util = (OskUtil*) self;
     PyObject* windows = NULL;
-    GdkWindow* root;
 
     Display* xdisplay = get_x_display(util);
     if (xdisplay == NULL)
@@ -357,9 +419,7 @@ osk_util_keep_windows_on_top (PyObject *self, PyObject *args)
         return NULL;
     }
 
-   root = gdk_get_default_root_window();
-
-    XSelectInput(xdisplay, GDK_WINDOW_XID(root), PropertyChangeMask);
+    XSelectInput (xdisplay, DefaultRootWindow (xdisplay), PropertyChangeMask);
 
     Py_XINCREF(windows);
     Py_XDECREF(util->onboard_toplevels);
@@ -369,19 +429,19 @@ osk_util_keep_windows_on_top (PyObject *self, PyObject *args)
     raise_windows_to_top(util);
 
     // install filter to raise them again when top-levels are activated
-    gdk_window_add_filter (root,
-                           (GdkFilterFunc) event_filter_keep_windows_on_top,
-                           util);
+    if (!util->keep_on_top_filter_installed)
+    {
+        osk_x_add_event_filter (event_filter_keep_windows_on_top, util);
+        util->keep_on_top_filter_installed = True;
+    }
     Py_RETURN_NONE;
 }
 
-static GdkFilterReturn
-event_filter_root_property_notify (GdkXEvent *gdk_xevent,
-                                   GdkEvent  *gdk_event,
-                                   OskUtil   *util)
+static gboolean
+event_filter_root_property_notify (XEvent *event, gpointer user_data)
 {
+    OskUtil *util = user_data;
     PyGILState_STATE state = PyGILState_Ensure ();
-    XEvent *event = gdk_xevent;
 
     if (event->type == PropertyNotify)
     {
@@ -408,7 +468,7 @@ event_filter_root_property_notify (GdkXEvent *gdk_xevent,
 
     PyGILState_Release(state);
 
-    return GDK_FILTER_CONTINUE;
+    return G_SOURCE_CONTINUE;
 }
 
 static PyObject *
@@ -417,7 +477,6 @@ osk_util_connect_root_property_notify (PyObject *self, PyObject *args)
     OskUtil *util = (OskUtil*) self;
     PyObject* properties = NULL;
     PyObject* callback = NULL;
-    GdkWindow* root;
     int i, n;
 
     Display* xdisplay = get_x_display(util);
@@ -475,14 +534,13 @@ osk_util_connect_root_property_notify (PyObject *self, PyObject *args)
     Py_XDECREF(util->root_property_callback); /* Dispose of previous callback */
     util->root_property_callback = callback;    /* Remember new callback */
 
-    root = gdk_get_default_root_window();
+    XSelectInput (xdisplay, DefaultRootWindow (xdisplay), PropertyChangeMask);
 
-    XSelectInput(xdisplay, GDK_WINDOW_XID(root), PropertyChangeMask);
-
-    // install filter to raise them again when top-levels are activated
-    gdk_window_add_filter (root,
-                           (GdkFilterFunc) event_filter_root_property_notify,
-                           util);
+    if (!util->root_property_filter_installed)
+    {
+        osk_x_add_event_filter (event_filter_root_property_notify, util);
+        util->root_property_filter_installed = True;
+    }
     Py_RETURN_NONE;
 }
 
@@ -499,13 +557,13 @@ get_window_name(Display* display, Window window)
 //  Display *xdisplay = gdk_x11_display_get_xdisplay (display);
 //  OskUtil *util = (OskUtil*) self;
 //  Display* xdisplay = get_x_display(util);
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (display);
-    gdk_x11_display_error_trap_push (gdk_display);
+    OskXErrorTrap trap;
+    osk_x_error_trap_push (&trap, display);
     stat = XGetTextProperty(display, window, &prop, _NET_WM_NAME)
            ? Success : BadRequest;
     if (stat != Success || prop.nitems == 0)
         stat = XGetWMName(display, window, &prop);
-    gdk_x11_display_error_trap_pop_ignored (gdk_display);
+    osk_x_error_trap_pop_ignored (&trap);
     if (stat != Success || prop.nitems == 0)
         Py_RETURN_NONE;
 
@@ -544,20 +602,25 @@ osk_util_get_current_wm_name (PyObject *self)
                         XInternAtom(xdisplay, "_NET_SUPPORTING_WM_CHECK", True);
     if (_NET_SUPPORTING_WM_CHECK != None)
     {
-        GdkWindow*    root = gdk_get_default_root_window();
-        Atom          actual_type;
-        int           actual_format;
-        unsigned long nwindows, nleft;
-        Window        *xwindows;
+        Window        root = DefaultRootWindow (xdisplay);
+        Atom          actual_type = None;
+        int           actual_format = 0;
+        unsigned long nwindows = 0, nleft = 0;
+        Window        *xwindows = NULL;
+        OskXErrorTrap trap;
 
-        XGetWindowProperty (xdisplay, GDK_WINDOW_XID(root),
+        osk_x_error_trap_push (&trap, xdisplay);
+        XGetWindowProperty (xdisplay, root,
                             _NET_SUPPORTING_WM_CHECK, 0L, UINT_MAX, False,
                             XA_WINDOW, &actual_type, &actual_format,
                             &nwindows, &nleft, (unsigned char **) &xwindows);
-        if (actual_type == XA_WINDOW && nwindows > 0 && xwindows[0] != None)
+        if (osk_x_error_trap_pop (&trap) == 0 &&
+            actual_type == XA_WINDOW && nwindows > 0 && xwindows &&
+            xwindows[0] != None)
             result = get_window_name(xdisplay, xwindows[0]);
 
-        XFree(xwindows);
+        if (xwindows)
+            XFree(xwindows);
     }
 
     if (result)
@@ -634,41 +697,51 @@ osk_util_remove_atom_from_property(PyObject *self, PyObject *args)
 }
 
 
-// Guess for the layout of GdkWindow's python wrapper.
-typedef struct {
-    PyObject_HEAD
-    GdkWindow* window;
-} PyGdkWindow;
-
 static PyObject *
 osk_util_set_input_rect (PyObject *self, PyObject *args)
 {
-    PyObject* owin;
-    int       x, y, w, h;
+    OskUtil *util = (OskUtil*) self;
+    PyObject *owin;
+    Display *display = get_x_display (util);
+    Window xid;
+    int x, y, w, h;
+    XRectangle rect;
+    OskXErrorTrap trap;
 
     if (!PyArg_ParseTuple (args, "Oiiii:set_input_rect", &owin, &x, &y, &w, &h))
         return NULL;
-
-    if (!PyObject_HasAttrString(owin, "set_child_input_shapes"))
+    if (!display)
     {
-        PyErr_SetString(PyExc_ValueError, "parameter 1 must be Gdk.Window\n");
+        PyErr_SetString (PyExc_RuntimeError, "input shapes require X11");
+        return NULL;
+    }
+    if (x < SHRT_MIN || x > SHRT_MAX || y < SHRT_MIN || y > SHRT_MAX ||
+        w < 0 || w > USHRT_MAX || h < 0 || h > USHRT_MAX)
+    {
+        PyErr_SetString (PyExc_ValueError, "input rectangle is outside X11 limits");
         return NULL;
     }
 
-    {  // appease -Wdeclaration-after-statement on Arch
-        cairo_region_t* region = NULL;
-        const cairo_rectangle_int_t rect = {x, y, w, h};
-        GdkWindow* win = ((PyGdkWindow*) owin)->window;  // risky, just a guess
-        if (win)
-        {
-            region = cairo_region_create_rectangle (&rect);
-            if (cairo_region_status (region) == CAIRO_STATUS_SUCCESS)
-            {
-                gdk_window_input_shape_combine_region (win, NULL, 0, 0);
-                gdk_window_input_shape_combine_region (win, region, 0, 0);
-            }
-            cairo_region_destroy (region);
-        }
+    xid = get_xid_of_gtkwidget (owin);
+    if (!xid)
+    {
+        PyErr_SetString (PyExc_ValueError,
+                         "parameter 1 must expose a realized X11 surface");
+        return NULL;
+    }
+
+    rect.x = (short) x;
+    rect.y = (short) y;
+    rect.width = (unsigned short) w;
+    rect.height = (unsigned short) h;
+    osk_x_error_trap_push (&trap, display);
+    XShapeCombineRectangles (display, xid, ShapeInput, 0, 0, &rect, 1,
+                             ShapeSet, Unsorted);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError,
+                         "failed to set the X11 input shape");
+        return NULL;
     }
     Py_RETURN_NONE;
 }
@@ -732,6 +805,485 @@ osk_util_set_x_error_ignore (PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+static PyObject *
+osk_util_get_window_geometry (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    Window root, child;
+    int x, y, root_x, root_y;
+    unsigned int width, height, border, depth;
+    OskXErrorTrap trap;
+    Status ok;
+
+    if (!PyArg_ParseTuple (args, "k:get_window_geometry", &xid))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "window geometry requires X11");
+        return NULL;
+    }
+
+    osk_x_error_trap_push (&trap, display);
+    ok = XGetGeometry (display, (Window) xid, &root, &x, &y,
+                       &width, &height, &border, &depth);
+    if (ok)
+        ok = XTranslateCoordinates (display, (Window) xid, root, 0, 0,
+                                    &root_x, &root_y, &child);
+    if (osk_x_error_trap_pop (&trap) || !ok)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to query X11 window geometry");
+        return NULL;
+    }
+    return Py_BuildValue ("(iiii)", root_x, root_y, width, height);
+}
+
+static PyObject *
+osk_util_move_resize (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    int x, y;
+    unsigned int width, height;
+    XWindowAttributes attributes;
+    XEvent event;
+    Window root;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "kiiII:move_resize", &xid, &x, &y,
+                           &width, &height))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "window positioning requires X11");
+        return NULL;
+    }
+    if (width == 0 || height == 0)
+    {
+        PyErr_SetString (PyExc_ValueError, "window dimensions must be positive");
+        return NULL;
+    }
+
+    osk_x_error_trap_push (&trap, display);
+    if (!XGetWindowAttributes (display, (Window) xid, &attributes))
+    {
+        osk_x_error_trap_pop_ignored (&trap);
+        PyErr_SetString (PyExc_RuntimeError, "failed to query X11 window attributes");
+        return NULL;
+    }
+    if (!attributes.override_redirect)
+    {
+        memset (&event, 0, sizeof (event));
+        event.xclient.type = ClientMessage;
+        event.xclient.window = (Window) xid;
+        event.xclient.message_type = XInternAtom (display,
+                                      "_NET_MOVERESIZE_WINDOW", False);
+        event.xclient.format = 32;
+        event.xclient.data.l[0] = NorthWestGravity | (1 << 8) | (1 << 9) |
+                                  (1 << 10) | (1 << 11) | (1 << 12);
+        event.xclient.data.l[1] = x;
+        event.xclient.data.l[2] = y;
+        event.xclient.data.l[3] = width;
+        event.xclient.data.l[4] = height;
+        root = DefaultRootWindow (display);
+        XSendEvent (display, root, False,
+                    SubstructureRedirectMask | SubstructureNotifyMask, &event);
+    }
+    XMoveResizeWindow (display, (Window) xid, x, y, width, height);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to move or resize X11 window");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_get_root_geometry (PyObject *self)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    int screen;
+
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "root geometry requires X11");
+        return NULL;
+    }
+    screen = DefaultScreen (display);
+    return Py_BuildValue ("(iiii)", 0, 0,
+                          DisplayWidth (display, screen),
+                          DisplayHeight (display, screen));
+}
+
+static PyObject *
+osk_util_get_root_pointer (PyObject *self)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    Window root, root_return, child_return;
+    int root_x, root_y, win_x, win_y;
+    unsigned int mask;
+    OskXErrorTrap trap;
+    Bool ok;
+
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "root pointer requires X11");
+        return NULL;
+    }
+    root = DefaultRootWindow (display);
+    osk_x_error_trap_push (&trap, display);
+    ok = XQueryPointer (display, root, &root_return, &child_return,
+                        &root_x, &root_y, &win_x, &win_y, &mask);
+    if (osk_x_error_trap_pop (&trap) || !ok)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to query X11 pointer");
+        return NULL;
+    }
+    return Py_BuildValue ("(iiI)", root_x, root_y, mask);
+}
+
+static PyObject *
+osk_util_set_override_redirect (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    PyObject *value;
+    XSetWindowAttributes attrs;
+    OskXErrorTrap trap;
+    int enabled;
+
+    if (!PyArg_ParseTuple (args, "kO:set_override_redirect", &xid, &value))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "override redirect requires X11");
+        return NULL;
+    }
+    enabled = PyObject_IsTrue (value);
+    if (enabled < 0)
+        return NULL;
+    attrs.override_redirect = enabled ? True : False;
+    osk_x_error_trap_push (&trap, display);
+    XChangeWindowAttributes (display, (Window) xid, CWOverrideRedirect, &attrs);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError,
+                         "failed to set X11 override-redirect hint");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+struct OskMotifWmHints {
+    unsigned long flags;
+    unsigned long functions;
+    unsigned long decorations;
+    long input_mode;
+    unsigned long status;
+};
+
+static PyObject *
+osk_util_set_window_functions (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid, functions = 0;
+    PyObject *options, *value;
+    struct OskMotifWmHints hints = { 1, 0, 0, 0, 0 };
+    Atom property;
+    OskXErrorTrap trap;
+    int enabled;
+
+    if (!PyArg_ParseTuple (args, "kO:set_window_functions", &xid, &options))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "window functions require X11");
+        return NULL;
+    }
+    if (!PyDict_Check (options))
+    {
+        PyErr_SetString (PyExc_TypeError, "window functions must be a dictionary");
+        return NULL;
+    }
+    value = PyDict_GetItemString (options, "resize");
+    if (value)
+    {
+        enabled = PyObject_IsTrue (value);
+        if (enabled < 0) return NULL;
+        if (enabled) functions |= 2UL;
+    }
+    value = PyDict_GetItemString (options, "move");
+    if (value)
+    {
+        enabled = PyObject_IsTrue (value);
+        if (enabled < 0) return NULL;
+        if (enabled) functions |= 4UL;
+    }
+    value = PyDict_GetItemString (options, "minimize");
+    if (value)
+    {
+        enabled = PyObject_IsTrue (value);
+        if (enabled < 0) return NULL;
+        if (enabled) functions |= 8UL;
+    }
+    value = PyDict_GetItemString (options, "maximize");
+    if (value)
+    {
+        enabled = PyObject_IsTrue (value);
+        if (enabled < 0) return NULL;
+        if (enabled) functions |= 16UL;
+    }
+    value = PyDict_GetItemString (options, "close");
+    if (value)
+    {
+        enabled = PyObject_IsTrue (value);
+        if (enabled < 0) return NULL;
+        if (enabled) functions |= 32UL;
+    }
+    hints.functions = functions;
+    property = XInternAtom (display, "_MOTIF_WM_HINTS", False);
+    osk_x_error_trap_push (&trap, display);
+    XChangeProperty (display, (Window) xid, property, property, 32,
+                     PropModeReplace, (unsigned char*) &hints, 5);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError,
+                         "failed to set Motif window functions");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_set_window_type_hint (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    const char *name;
+    char atom_name[64];
+    Atom property, value;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "ks:set_window_type_hint", &xid, &name))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "window type hints require X11");
+        return NULL;
+    }
+    if (strcmp (name, "dock") == 0)
+        name = "_NET_WM_WINDOW_TYPE_DOCK";
+    else if (strcmp (name, "normal") == 0)
+        name = "_NET_WM_WINDOW_TYPE_NORMAL";
+    else if (strcmp (name, "utility") == 0)
+        name = "_NET_WM_WINDOW_TYPE_UTILITY";
+    else if (strcmp (name, "dialog") == 0)
+        name = "_NET_WM_WINDOW_TYPE_DIALOG";
+    else if (strcmp (name, "desktop") == 0)
+        name = "_NET_WM_WINDOW_TYPE_DESKTOP";
+    else if (strcmp (name, "toolbar") == 0)
+        name = "_NET_WM_WINDOW_TYPE_TOOLBAR";
+    else if (strcmp (name, "menu") == 0)
+        name = "_NET_WM_WINDOW_TYPE_MENU";
+    else
+    {
+        PyErr_SetString (PyExc_ValueError, "unsupported X11 window type hint");
+        return NULL;
+    }
+    g_strlcpy (atom_name, name, sizeof (atom_name));
+    property = XInternAtom (display, "_NET_WM_WINDOW_TYPE", False);
+    value = XInternAtom (display, atom_name, False);
+    osk_x_error_trap_push (&trap, display);
+    XChangeProperty (display, (Window) xid, property, XA_ATOM, 32,
+                     PropModeReplace, (unsigned char*) &value, 1);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to set X11 window type");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_set_window_state (PyObject *self, PyObject *args,
+                           const char *method, const char *state_name)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    PyObject *value;
+    int enabled;
+    Window root;
+    XEvent event;
+    Atom state;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "kO", &xid, &value))
+        return NULL;
+    if (!display)
+    {
+        PyErr_Format (PyExc_RuntimeError, "%s requires X11", method);
+        return NULL;
+    }
+    enabled = PyObject_IsTrue (value);
+    if (enabled < 0)
+        return NULL;
+    root = DefaultRootWindow (display);
+    state = XInternAtom (display, state_name, False);
+    memset (&event, 0, sizeof (event));
+    event.xclient.type = ClientMessage;
+    event.xclient.window = (Window) xid;
+    event.xclient.message_type = XInternAtom (display, "_NET_WM_STATE", False);
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = enabled ? 1 : 0;
+    event.xclient.data.l[1] = state;
+    event.xclient.data.l[2] = None;
+    event.xclient.data.l[3] = 1;
+    osk_x_error_trap_push (&trap, display);
+    XSendEvent (display, root, False,
+                SubstructureRedirectMask | SubstructureNotifyMask, &event);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_Format (PyExc_RuntimeError, "failed to apply %s", method);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_set_input_focus (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "k:set_input_focus", &xid))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "setting input focus requires X11");
+        return NULL;
+    }
+    osk_x_error_trap_push (&trap, display);
+    XSetInputFocus (display, (Window) xid, RevertToPointerRoot, CurrentTime);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to set X11 input focus");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_set_above (PyObject *self, PyObject *args)
+{
+    return osk_util_set_window_state (self, args, "set_above",
+                                      "_NET_WM_STATE_ABOVE");
+}
+
+static PyObject *
+osk_util_set_sticky (PyObject *self, PyObject *args)
+{
+    return osk_util_set_window_state (self, args, "set_sticky",
+                                      "_NET_WM_STATE_STICKY");
+}
+
+static PyObject *
+osk_util_set_skip_taskbar (PyObject *self, PyObject *args)
+{
+    return osk_util_set_window_state (self, args, "set_skip_taskbar",
+                                      "_NET_WM_STATE_SKIP_TASKBAR");
+}
+
+static PyObject *
+osk_util_set_accept_focus (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    PyObject *value;
+    XWMHints *hints;
+    int accept;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "kO:set_accept_focus", &xid, &value))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "focus hints require X11");
+        return NULL;
+    }
+    accept = PyObject_IsTrue (value);
+    if (accept < 0)
+        return NULL;
+    hints = XGetWMHints (display, (Window) xid);
+    if (!hints)
+        hints = XAllocWMHints ();
+    if (!hints)
+        return PyErr_NoMemory ();
+    hints->flags |= InputHint;
+    hints->input = accept ? True : False;
+    osk_x_error_trap_push (&trap, display);
+    XSetWMHints (display, (Window) xid, hints);
+    XFlush (display);
+    XFree (hints);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to set X11 input hint");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_raise_window (PyObject *self, PyObject *args)
+{
+    OskUtil *util = (OskUtil*) self;
+    Display *display = get_x_display (util);
+    unsigned long xid;
+    OskXErrorTrap trap;
+
+    if (!PyArg_ParseTuple (args, "k:raise_window", &xid))
+        return NULL;
+    if (!display)
+    {
+        PyErr_SetString (PyExc_RuntimeError, "raising windows requires X11");
+        return NULL;
+    }
+    osk_x_error_trap_push (&trap, display);
+    XRaiseWindow (display, (Window) xid);
+    XFlush (display);
+    if (osk_x_error_trap_pop (&trap))
+    {
+        PyErr_SetString (PyExc_RuntimeError, "failed to raise X11 window");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+osk_util_get_active_window_py (PyObject *self)
+{
+    Window window = osk_util_get_active_window ((OskUtil*) self);
+    if (window == None)
+        Py_RETURN_NONE;
+    return PyLong_FromUnsignedLong ((unsigned long) window);
+}
+
 static PyMethodDef osk_util_methods[] = {
     { "set_x_property",
         osk_util_set_x_property,
@@ -756,6 +1308,48 @@ static PyMethodDef osk_util_methods[] = {
         METH_VARARGS, NULL },
     { "set_input_rect",
        osk_util_set_input_rect,
+        METH_VARARGS, NULL },
+    { "get_window_geometry",
+       osk_util_get_window_geometry,
+        METH_VARARGS, NULL },
+    { "move_resize",
+       osk_util_move_resize,
+        METH_VARARGS, NULL },
+    { "get_root_geometry",
+       (PyCFunction) osk_util_get_root_geometry,
+        METH_NOARGS, NULL },
+    { "get_root_pointer",
+       (PyCFunction) osk_util_get_root_pointer,
+        METH_NOARGS, NULL },
+    { "get_active_window",
+       (PyCFunction) osk_util_get_active_window_py,
+        METH_NOARGS, NULL },
+    { "set_override_redirect",
+       osk_util_set_override_redirect,
+        METH_VARARGS, NULL },
+    { "set_window_functions",
+       osk_util_set_window_functions,
+        METH_VARARGS, NULL },
+    { "set_window_type_hint",
+       osk_util_set_window_type_hint,
+        METH_VARARGS, NULL },
+    { "set_above",
+       osk_util_set_above,
+        METH_VARARGS, NULL },
+    { "set_sticky",
+       osk_util_set_sticky,
+        METH_VARARGS, NULL },
+    { "set_skip_taskbar",
+       osk_util_set_skip_taskbar,
+        METH_VARARGS, NULL },
+    { "set_accept_focus",
+       osk_util_set_accept_focus,
+        METH_VARARGS, NULL },
+    { "set_input_focus",
+       osk_util_set_input_focus,
+        METH_VARARGS, NULL },
+    { "raise_window",
+       osk_util_raise_window,
         METH_VARARGS, NULL },
 
     { NULL, NULL, 0, NULL }
