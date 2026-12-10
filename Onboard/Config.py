@@ -1139,6 +1139,17 @@ class Config(ConfigObject):
         # to flip the flag on a Wayland window.
         if self.is_running_on_wayland():
             return False
+        # Wayland sessions routed through XWayland (compositors without
+        # wlr-layer-shell or a KWin-rule equivalent) run the keyboard as an
+        # ordinary X11 toplevel. The compositor focuses it as soon as it is
+        # clicked, regardless of WM_HINTS input=False and
+        # _NET_WM_USER_TIME=0, and from then on delivers the synthesized
+        # keys back to Onboard itself instead of the user's text field.
+        # An override-redirect surface is unmanaged and can never take the
+        # X input focus.
+        from Onboard import WaylandUtils
+        if WaylandUtils.is_xwayland():
+            return self.quirks.can_set_override_redirect(self)
         return self.is_force_to_top() and \
                self.quirks.can_set_override_redirect(self)
 
