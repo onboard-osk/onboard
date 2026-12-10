@@ -169,6 +169,45 @@ The `apt_install_debs.sh` script simplifies installing the generated `.deb` pack
         # setxkbmap -model pc105 -layout de
         # setxkbmap -model pc104 -layout us
 
+## Word Suggestions in Browsers and Mail Clients
+
+Word suggestions read the text around the cursor via AT-SPI. Most GTK and Qt
+applications work out of the box. Some need extra setup:
+
+### Chromium / Chrome
+
+Chromium only exposes web content to AT-SPI when accessibility is requested.
+Start it with
+
+        chromium --force-renderer-accessibility
+
+or enable "Native accessibility API support" and "Web accessibility" in
+`chrome://accessibility` (until the next restart). Text fields such as
+contenteditable chat or editor inputs then get word suggestions as usual.
+
+### Evolution (and other WebKitGTK editors)
+
+The HTML mail composer of Evolution is a WebKitGTK editor that doesn't return
+usable text over AT-SPI ([WebKit bug 319904](https://bugs.webkit.org/show_bug.cgi?id=319904)).
+For applications listed in the gsettings key `key-tracking-apps`, Onboard
+builds the suggestion context from its own key presses instead:
+
+        # default
+        gsettings get org.onboard.typing-assistance.word-suggestions key-tracking-apps
+        ['evolution']
+
+        # add another application (AT-SPI app name or process name)
+        gsettings set org.onboard.typing-assistance.word-suggestions key-tracking-apps "['evolution', 'myapp']"
+
+Limitations of this mode: keys typed on a physical keyboard, Onboard's key
+repeat, caret moves by mouse and pasted text are not seen. The tracked line is
+reset on focus change, Return, Tab, Escape, vertical navigation and keyboard
+shortcuts. Words typed there are not auto-learned. Plain GTK fields of the same
+application (e.g. Evolution's subject line) keep using normal AT-SPI text.
+
+To find the name to add, run `onboard -d atspi` and look for the `app-name=`,
+`process-name=` and `is_key_tracked_target` lines when clicking into the field.
+
 ## D-Bus interface
 
 The Onboard D-Bus interface allows communication between Onboard and other processes running concurrently on the Linux desktop.
