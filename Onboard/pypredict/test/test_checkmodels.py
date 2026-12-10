@@ -373,14 +373,15 @@ class TestCheckModels(unittest.TestCase):
                 err.decode("UTF-8").splitlines())
 
     def _write_contents(self, fn, lines):
-        with open(fn, mode="w", encoding="UTF-8") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w", encoding="UTF-8") as f:
             for l in lines:
                 f.write(l)
 
     @staticmethod
     def _touch(fn):
-        with open(fn, mode="w") as f:
-            pass
+        import pathlib
+        pathlib.Path(fn).touch()
 
 
 if __name__ == "__main__":

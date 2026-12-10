@@ -150,7 +150,8 @@ class TestMigration(unittest.TestCase):
 
     @staticmethod
     def _touch(fn, size):
-        with open(fn, mode="w") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w") as f:
             if size:
                 f.write("*"*size)
 

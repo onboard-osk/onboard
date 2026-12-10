@@ -274,7 +274,8 @@ def install_kwin_rule(app_id="onboard",
     tmp_file = cfg_file + ".onboard.tmp"
     try:
         os.makedirs(cfg_dir, exist_ok=True)
-        with open(tmp_file, "w", encoding="utf-8") as f:
+        import pathlib
+        with pathlib.Path(tmp_file).open("w", encoding="utf-8") as f:
             f.write(new_text)
         os.replace(tmp_file, cfg_file)
     except OSError as e:
