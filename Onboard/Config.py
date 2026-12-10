@@ -1085,9 +1085,14 @@ class Config(ConfigObject):
         return bool(self.mousetweaks) and self.mousetweaks.is_active()
 
     def is_visible_on_start(self):
+        # A D-Bus activated instance is always created for a pending
+        # visibility request: the desktop's keyboard toggle activates the
+        # service and then calls ToggleVisible(). Starting visible would
+        # make that first request hide the keyboard instead of showing it.
         return self.xid_mode or \
                not self.start_minimized and \
-               not self.auto_show.enabled
+               not self.auto_show.enabled and \
+               not os.environ.get("DBUS_STARTER_ADDRESS")
 
     def is_auto_show_enabled(self):
         return not self.xid_mode and \
