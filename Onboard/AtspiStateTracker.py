@@ -312,7 +312,10 @@ class CachedAccessible:
     def get_selection(self, selection_num=0):
         selection = None
         try:
-            sel = self._accessible.get_selection(selection_num)
+            # Call the Text interface explicitly: newer libatspi adds
+            # Accessible.get_selection() (Selection interface, no args),
+            # which shadows Text.get_selection(n) on the accessible.
+            sel = Atspi.Text.get_selection(self._accessible, selection_num)
             # Gtk-2 applications return 0,0 when there is no selection.
             # Gtk-3 applications return caret positions in that case.
             # LibreOffice Writer in Vivid initially returns -1,-1 when there
