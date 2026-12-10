@@ -1119,8 +1119,38 @@ class AtspiStateTracker(EventSource):
                 self._last_active_accessible = self._active_accessible
                 self._active_accessible_activation_time = time.time()
 
+    _MAX_TEXT_CHILD_DEPTH = 4
+
+    def _is_active_text_source(self, accessible):
+        """
+        Does this text event belong to the active accessible?
+
+        Chromium (and other browsers) report text-changed and
+        text-caret-moved for contenteditable areas on child
+        paragraphs instead of on the focused entry itself, so
+        accept close descendants of the active accessible, too.
+        """
+        active = self._active_accessible
+        if not accessible or not active:
+            return False
+        if accessible == active:
+            return True
+
+        try:
+            target = active._accessible
+            a = accessible._accessible.get_parent()
+            for _ in range(self._MAX_TEXT_CHILD_DEPTH):
+                if a is None:
+                    break
+                if a == target:
+                    return True
+                a = a.get_parent()
+        except Exception as ex:  # private exception gi._glib.GError
+            _logger.info("_is_active_text_source(): " + unicode_str(ex))
+        return False
+
     def _on_async_text_changed(self, event):
-        if event.accessible == self._active_accessible:
+        if self._is_active_text_source(event.accessible):
 
             type = event.type
             insert = type.endswith(("insert", "insert:system"))
@@ -1140,7 +1170,7 @@ class AtspiStateTracker(EventSource):
                                 .format(event.type))
 
     def _on_async_text_caret_moved(self, event):
-        if event.accessible == self._active_accessible:
+        if self._is_active_text_source(event.accessible):
             self.emit("text-caret-moved", event)
 
     def _log_accessible(self, accessible, focused):

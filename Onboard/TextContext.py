@@ -424,7 +424,26 @@ class AtspiTextContext(TextContext):
 
         self._wp.on_text_entry_activated()
 
+    def _follow_text_source(self, event):
+        """
+        Read from the child that actually holds the text, e.g. the
+        paragraph inside Chromium's contenteditable entry.
+        The state tracker only passes events of the active accessible
+        or its descendants.
+        """
+        accessible = event.accessible
+        if accessible is not None and self._accessible is not None and \
+           accessible != self._accessible:
+            _logger.atspi("following text source to child {}: {}"
+                          .format(accessible.get_role_name(), accessible))
+            self._accessible = accessible
+            self._can_insert_text = \
+                self.get_accessible_capabilities(accessible)
+            if isinstance(self._text_domain, DomainKeyTracked):
+                self._can_insert_text = False
+
     def _on_text_changed(self, event):
+        self._follow_text_source(event)
         _logger.atspi("_on_text_changed: pos={}, length={}, insert={}"
                       .format(event.pos, event.length, event.insert))
 
@@ -445,6 +464,7 @@ class AtspiTextContext(TextContext):
         self._update_context()
 
     def _on_text_caret_moved(self, event):
+        self._follow_text_source(event)
         self._last_caret_move_time = time.time()
         self._last_caret_move_position = event.caret
         self._update_context()
