@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 21:00+0100\n"
+"POT-Creation-Date: 2026-12-10 01:31+0100\n"
 "PO-Revision-Date: 2013-05-16 12:30+0000\n"
 "Last-Translator: Eugene Marshal <Unknown>\n"
 "Language-Team: Russian <ru@li.org>\n"
@@ -274,7 +274,7 @@ msgid "Onboard on-screen keyboard"
 msgstr "Экранная клавиатура Onboard"
 
 #. Default dialog title: name of the application
-#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2139
+#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2157
 #: ../Onboard/WindowUtils.py:1127 ../data/onboard-autostart.desktop.in.h:1
 #: ../data/onboard.desktop.in.h:1
 msgid "Onboard"
@@ -285,17 +285,17 @@ msgid "no window transparency available; screen doesn't support alpha channels"
 msgstr "прозрачность окна недоступна; экран не поддерживает альфа-каналы"
 
 #. Title of the snippets dialog for existing snippets
-#: ../Onboard/KeyboardWidget.py:1727
+#: ../Onboard/KeyboardWidget.py:1745
 msgid "Edit snippet #{}"
 msgstr "Изменить сниппет №{}"
 
 #. Title of the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1731
+#: ../Onboard/KeyboardWidget.py:1749
 msgid "New snippet"
 msgstr "Новый фрагмент"
 
 #. Message in the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1733
+#: ../Onboard/KeyboardWidget.py:1751
 msgid "Enter a new snippet for button #{}:"
 msgstr "Введите новый фрагмент текста для кнопки №{}:"
 
@@ -303,76 +303,76 @@ msgstr "Введите новый фрагмент текста для кноп�
 #. be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
 #. Translators: cancel button of "New Input Device" dialog. It used to be
 #. stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
-#: ../Onboard/KeyboardWidget.py:1795 ../Onboard/WindowUtils.py:1163
+#: ../Onboard/KeyboardWidget.py:1813 ../Onboard/WindowUtils.py:1163
 msgid "_Cancel"
 msgstr "_Отменить"
 
-#: ../Onboard/KeyboardWidget.py:1796
+#: ../Onboard/KeyboardWidget.py:1814
 msgid "_Save snippet"
 msgstr "_Сохранить фрагмент"
 
-#: ../Onboard/KeyboardWidget.py:1816
+#: ../Onboard/KeyboardWidget.py:1834
 msgid "_Button label:"
 msgstr "_Метка клавиши:"
 
-#: ../Onboard/KeyboardWidget.py:1820
+#: ../Onboard/KeyboardWidget.py:1838
 msgid "S_nippet:"
 msgstr "Ф_рагмент:"
 
-#: ../Onboard/KeyboardWidget.py:2048
+#: ../Onboard/KeyboardWidget.py:2066
 msgid "Other _Languages"
 msgstr "Другие _языки"
 
-#: ../Onboard/KeyboardWidget.py:2092
+#: ../Onboard/KeyboardWidget.py:2110
 msgid "_Remove suggestion…"
 msgstr "_Удалить предложение…"
 
-#: ../Onboard/KeyboardWidget.py:2148
+#: ../Onboard/KeyboardWidget.py:2166
 msgid "Remove word suggestion"
 msgstr "Убрать предложение ввода"
 
-#: ../Onboard/KeyboardWidget.py:2159
+#: ../Onboard/KeyboardWidget.py:2177
 msgid "Remove '{}' everywhere."
 msgstr "Убрать '{}' везде."
 
-#: ../Onboard/KeyboardWidget.py:2169
+#: ../Onboard/KeyboardWidget.py:2187
 msgid "This will only affect learned suggestions."
 msgstr "Это действует только на запомненные предложения ввода слов."
 
-#: ../Onboard/KeyboardWidget.py:2209
+#: ../Onboard/KeyboardWidget.py:2227
 #, fuzzy
 msgid "Remove '{}' only where it occurs at text begin."
 msgstr "Убрать '{}' только там, где оно встречается в начале текста."
 
-#: ../Onboard/KeyboardWidget.py:2212
+#: ../Onboard/KeyboardWidget.py:2230
 #, fuzzy
 msgid "Remove '{}' only where it occurs at sentence begin."
 msgstr "Убрать '{}' только там, где оно встречается в начале предложения."
 
-#: ../Onboard/KeyboardWidget.py:2215
+#: ../Onboard/KeyboardWidget.py:2233
 #, fuzzy
 msgid "Remove '{}' only where it occurs after numbers."
 msgstr "Убрать '{}' только там, где оно встречается после чисел."
 
-#: ../Onboard/KeyboardWidget.py:2218
+#: ../Onboard/KeyboardWidget.py:2236
 #, fuzzy
 msgid "Remove '{}' only where it occurs after '{}'."
 msgstr "Убать '{}' только там, где оно идёт после '{}'."
 
-#: ../Onboard/KeyboardWidget.py:2258
+#: ../Onboard/KeyboardWidget.py:2276
 msgid "_Close"
 msgstr "_Закрыть"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2302 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
 msgid "Core layouts"
 msgstr "Основные раскладки"
 
-#: ../Onboard/KeyboardWidget.py:2303 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
 msgid "Contributions"
 msgstr "Созданные пользователями"
 
-#: ../Onboard/KeyboardWidget.py:2304 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
 msgid "My layouts"
 msgstr "Мои раскладки"
 
@@ -768,7 +768,7 @@ msgstr "Нажмите кнопку..."
 msgid "Press a key..."
 msgstr "Нажмите клавишу..."
 
-#: ../Onboard/utils.py:1680
+#: ../Onboard/utils.py:1691
 msgid "failed to create directory '{}': {}"
 msgstr "не удалось создать каталог '{}': {}"
 

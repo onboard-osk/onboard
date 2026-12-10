@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 21:00+0100\n"
+"POT-Creation-Date: 2026-12-10 01:31+0100\n"
 "PO-Revision-Date: 2015-03-26 14:03+0000\n"
 "Last-Translator: RHOsanghoon <dr.noul@gmail.com>\n"
 "Language-Team: Korean <ko@li.org>\n"
@@ -273,7 +273,7 @@ msgid "Onboard on-screen keyboard"
 msgstr "온보드 화면 키보드"
 
 #. Default dialog title: name of the application
-#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2139
+#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2157
 #: ../Onboard/WindowUtils.py:1127 ../data/onboard-autostart.desktop.in.h:1
 #: ../data/onboard.desktop.in.h:1
 msgid "Onboard"
@@ -284,17 +284,17 @@ msgid "no window transparency available; screen doesn't support alpha channels"
 msgstr "창 투명화를 사용할 수 없습니다; 화면이 알파 채널을 지원하지 않습니다"
 
 #. Title of the snippets dialog for existing snippets
-#: ../Onboard/KeyboardWidget.py:1727
+#: ../Onboard/KeyboardWidget.py:1745
 msgid "Edit snippet #{}"
 msgstr "글자조각 #{}을 편집하기"
 
 #. Title of the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1731
+#: ../Onboard/KeyboardWidget.py:1749
 msgid "New snippet"
 msgstr "새 글자조각"
 
 #. Message in the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1733
+#: ../Onboard/KeyboardWidget.py:1751
 msgid "Enter a new snippet for button #{}:"
 msgstr "버튼 #{}을 위한 글자조각을 입력하십시오:"
 
@@ -302,77 +302,77 @@ msgstr "버튼 #{}을 위한 글자조각을 입력하십시오:"
 #. be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
 #. Translators: cancel button of "New Input Device" dialog. It used to be
 #. stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
-#: ../Onboard/KeyboardWidget.py:1795 ../Onboard/WindowUtils.py:1163
+#: ../Onboard/KeyboardWidget.py:1813 ../Onboard/WindowUtils.py:1163
 msgid "_Cancel"
 msgstr "취소(_C)"
 
-#: ../Onboard/KeyboardWidget.py:1796
+#: ../Onboard/KeyboardWidget.py:1814
 msgid "_Save snippet"
 msgstr "글자조각 저장하기(_S)"
 
-#: ../Onboard/KeyboardWidget.py:1816
+#: ../Onboard/KeyboardWidget.py:1834
 msgid "_Button label:"
 msgstr "버튼 이름표(_B) :"
 
-#: ../Onboard/KeyboardWidget.py:1820
+#: ../Onboard/KeyboardWidget.py:1838
 msgid "S_nippet:"
 msgstr "글자조각(_S):"
 
-#: ../Onboard/KeyboardWidget.py:2048
+#: ../Onboard/KeyboardWidget.py:2066
 msgid "Other _Languages"
 msgstr "기타 언어(_L)"
 
-#: ../Onboard/KeyboardWidget.py:2092
+#: ../Onboard/KeyboardWidget.py:2110
 msgid "_Remove suggestion…"
 msgstr "추천 항목 제거하기(_R)..."
 
-#: ../Onboard/KeyboardWidget.py:2148
+#: ../Onboard/KeyboardWidget.py:2166
 msgid "Remove word suggestion"
 msgstr "추천 단어 제거하기"
 
-#: ../Onboard/KeyboardWidget.py:2159
+#: ../Onboard/KeyboardWidget.py:2177
 msgid "Remove '{}' everywhere."
 msgstr "모든 곳에 있는 '{}'을 제거합니다."
 
-#: ../Onboard/KeyboardWidget.py:2169
+#: ../Onboard/KeyboardWidget.py:2187
 msgid "This will only affect learned suggestions."
 msgstr "이는 학습된 추천 항목에만 적용됩니다."
 
-#: ../Onboard/KeyboardWidget.py:2209
+#: ../Onboard/KeyboardWidget.py:2227
 #, fuzzy
 msgid "Remove '{}' only where it occurs at text begin."
 msgstr "텍스트의 처음 부분에 영향을 끼치는 '{}'만을 제거합니다."
 
-#: ../Onboard/KeyboardWidget.py:2212
+#: ../Onboard/KeyboardWidget.py:2230
 #, fuzzy
 msgid "Remove '{}' only where it occurs at sentence begin."
 msgstr "문장의 처음 부분에 영향을 끼치는 '{}'만을 제거합니다."
 
-#: ../Onboard/KeyboardWidget.py:2215
+#: ../Onboard/KeyboardWidget.py:2233
 #, fuzzy
 msgid "Remove '{}' only where it occurs after numbers."
 msgstr "숫자 이후에 영향을 끼치는 '{}'만을 제거합니다."
 
-#: ../Onboard/KeyboardWidget.py:2218
+#: ../Onboard/KeyboardWidget.py:2236
 #, fuzzy
 msgid "Remove '{}' only where it occurs after '{}'."
 msgstr "'{}' 이후에 영향을 끼치는 '{}'만을 제거합니다."
 
-#: ../Onboard/KeyboardWidget.py:2258
+#: ../Onboard/KeyboardWidget.py:2276
 #, fuzzy
 msgid "_Close"
 msgstr "닫기(_C)"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2302 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
 msgid "Core layouts"
 msgstr "핵심 레이아웃"
 
-#: ../Onboard/KeyboardWidget.py:2303 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
 msgid "Contributions"
 msgstr "기여자"
 
-#: ../Onboard/KeyboardWidget.py:2304 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
 msgid "My layouts"
 msgstr ""
 
@@ -763,7 +763,7 @@ msgstr "버튼을 누르세요...."
 msgid "Press a key..."
 msgstr "키를 누르십시오..."
 
-#: ../Onboard/utils.py:1680
+#: ../Onboard/utils.py:1691
 msgid "failed to create directory '{}': {}"
 msgstr "'{}' 디렉터리를 생성하는 데 실패하였습니다: {}"
 

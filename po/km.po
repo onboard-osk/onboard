@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 21:00+0100\n"
+"POT-Creation-Date: 2026-12-10 01:31+0100\n"
 "PO-Revision-Date: 2011-10-11 15:00+0000\n"
 "Last-Translator: Nguon Chan <Unknown>\n"
 "Language-Team: Khmer <km@li.org>\n"
@@ -266,7 +266,7 @@ msgid "Onboard on-screen keyboard"
 msgstr "ក្ដារ​ចុច​នៅ​លើ​អេក្រង់ Onboard"
 
 #. Default dialog title: name of the application
-#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2139
+#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2157
 #: ../Onboard/WindowUtils.py:1127 ../data/onboard-autostart.desktop.in.h:1
 #: ../data/onboard.desktop.in.h:1
 msgid "Onboard"
@@ -277,17 +277,17 @@ msgid "no window transparency available; screen doesn't support alpha channels"
 msgstr "គ្មាន​ភាព​ថ្លា​បង្អួច​​ឡើយ អេក្រង់​មិន​គាំទ្រ​ឆានែល​អាល់ហ្វា​ឡើយ"
 
 #. Title of the snippets dialog for existing snippets
-#: ../Onboard/KeyboardWidget.py:1727
+#: ../Onboard/KeyboardWidget.py:1745
 msgid "Edit snippet #{}"
 msgstr "កែសម្រួល​អត្ថបទ​ខ្លី #{}"
 
 #. Title of the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1731
+#: ../Onboard/KeyboardWidget.py:1749
 msgid "New snippet"
 msgstr "អត្ថបទ​ខ្លីៗ​ថ្មី"
 
 #. Message in the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1733
+#: ../Onboard/KeyboardWidget.py:1751
 msgid "Enter a new snippet for button #{}:"
 msgstr "បញ្ចូល​អត្ថបទ​ខ្លី​ថ្មី​សម្រាប់​ប៊ូតុង #{}៖"
 
@@ -295,77 +295,77 @@ msgstr "បញ្ចូល​អត្ថបទ​ខ្លី​ថ្មី​
 #. be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
 #. Translators: cancel button of "New Input Device" dialog. It used to be
 #. stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
-#: ../Onboard/KeyboardWidget.py:1795 ../Onboard/WindowUtils.py:1163
+#: ../Onboard/KeyboardWidget.py:1813 ../Onboard/WindowUtils.py:1163
 msgid "_Cancel"
 msgstr "បោះបង់"
 
-#: ../Onboard/KeyboardWidget.py:1796
+#: ../Onboard/KeyboardWidget.py:1814
 msgid "_Save snippet"
 msgstr "រក្សាទុក​អត្ថបទ​ខ្លីៗ"
 
-#: ../Onboard/KeyboardWidget.py:1816
+#: ../Onboard/KeyboardWidget.py:1834
 msgid "_Button label:"
 msgstr "ស្លាក​ប៊ូតុង ៖"
 
-#: ../Onboard/KeyboardWidget.py:1820
+#: ../Onboard/KeyboardWidget.py:1838
 msgid "S_nippet:"
 msgstr "អត្ថបទ​ខ្លី ៖"
 
-#: ../Onboard/KeyboardWidget.py:2048
+#: ../Onboard/KeyboardWidget.py:2066
 msgid "Other _Languages"
 msgstr "ភាសា​ផ្សេង"
 
-#: ../Onboard/KeyboardWidget.py:2092
+#: ../Onboard/KeyboardWidget.py:2110
 msgid "_Remove suggestion…"
 msgstr "នាំការផ្តល់យោបល់ចេញ..."
 
-#: ../Onboard/KeyboardWidget.py:2148
+#: ../Onboard/KeyboardWidget.py:2166
 msgid "Remove word suggestion"
 msgstr "នាំការផ្តល់យោបល់ពាក្យចេញ"
 
-#: ../Onboard/KeyboardWidget.py:2159
+#: ../Onboard/KeyboardWidget.py:2177
 msgid "Remove '{}' everywhere."
 msgstr "នាំ '{}' ចេញនៅគ្រប់ទីកន្លែង ។"
 
-#: ../Onboard/KeyboardWidget.py:2169
+#: ../Onboard/KeyboardWidget.py:2187
 msgid "This will only affect learned suggestions."
 msgstr "វា​នឹង​ប៉ះពាល់​ការ​ផ្ដល់​យោបល់​ដែល​បាន​សិក្សា​តែប៉ុណ្ណោះ។"
 
-#: ../Onboard/KeyboardWidget.py:2209
+#: ../Onboard/KeyboardWidget.py:2227
 #, fuzzy
 msgid "Remove '{}' only where it occurs at text begin."
 msgstr "លុប '{}' តែ​នៅ​កន្លែង​ដែល​វា​កើតឡើង​នៅ​​ដើម​អត្ថបទ​ប៉ុណ្ណោះ។"
 
-#: ../Onboard/KeyboardWidget.py:2212
+#: ../Onboard/KeyboardWidget.py:2230
 #, fuzzy
 msgid "Remove '{}' only where it occurs at sentence begin."
 msgstr "លុប '{}' តែ​នៅ​កន្លែង​ដែល​វា​កើតឡើង​នៅដើម​ប្រយោគ​ប៉ុណ្ណោះ។"
 
-#: ../Onboard/KeyboardWidget.py:2215
+#: ../Onboard/KeyboardWidget.py:2233
 #, fuzzy
 msgid "Remove '{}' only where it occurs after numbers."
 msgstr "លុប '{}' តែ​នៅ​កន្លែង​ដែល​វា​កើតឡើង​បន្ទាប់ពី​លេខ​ប៉ុណ្ណោះ។"
 
-#: ../Onboard/KeyboardWidget.py:2218
+#: ../Onboard/KeyboardWidget.py:2236
 #, fuzzy
 msgid "Remove '{}' only where it occurs after '{}'."
 msgstr "លុប '{}' តែ​នៅ​កន្លែង​ដែល​វា​កើតឡើង​បន្ទាប់ពី '{}' ប៉ុណ្ណោះ។"
 
-#: ../Onboard/KeyboardWidget.py:2258
+#: ../Onboard/KeyboardWidget.py:2276
 #, fuzzy
 msgid "_Close"
 msgstr "បិទ"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2302 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
 msgid "Core layouts"
 msgstr "ប្លង់​សំខាន់"
 
-#: ../Onboard/KeyboardWidget.py:2303 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
 msgid "Contributions"
 msgstr "ការ​ចូលរួម"
 
-#: ../Onboard/KeyboardWidget.py:2304 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
 msgid "My layouts"
 msgstr ""
 
@@ -758,7 +758,7 @@ msgstr "ចុច​ប៊ូតុង..."
 msgid "Press a key..."
 msgstr "ចុច​គ្រាប់​ចុច..."
 
-#: ../Onboard/utils.py:1680
+#: ../Onboard/utils.py:1691
 msgid "failed to create directory '{}': {}"
 msgstr "បាន​បរាជ័យ​ក្នុង​​ការ​បង្កើត​ថត '{}': {}"
 

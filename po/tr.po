@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 21:00+0100\n"
+"POT-Creation-Date: 2026-12-10 01:31+0100\n"
 "PO-Revision-Date: 2013-04-13 16:50+0000\n"
 "Last-Translator: Samet Pilav <Unknown>\n"
 "Language-Team: Turkish <tr@li.org>\n"
@@ -276,7 +276,7 @@ msgid "Onboard on-screen keyboard"
 msgstr "Ekran klavyesi"
 
 #. Default dialog title: name of the application
-#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2139
+#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2157
 #: ../Onboard/WindowUtils.py:1127 ../data/onboard-autostart.desktop.in.h:1
 #: ../data/onboard.desktop.in.h:1
 msgid "Onboard"
@@ -287,17 +287,17 @@ msgid "no window transparency available; screen doesn't support alpha channels"
 msgstr "Pencere saydamlığı kullanılamaz; ekran alfa kanallarını desteklemiyor"
 
 #. Title of the snippets dialog for existing snippets
-#: ../Onboard/KeyboardWidget.py:1727
+#: ../Onboard/KeyboardWidget.py:1745
 msgid "Edit snippet #{}"
 msgstr "Parçacıkları düzenle #{}"
 
 #. Title of the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1731
+#: ../Onboard/KeyboardWidget.py:1749
 msgid "New snippet"
 msgstr "Yeni parçacık"
 
 #. Message in the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1733
+#: ../Onboard/KeyboardWidget.py:1751
 msgid "Enter a new snippet for button #{}:"
 msgstr "Düğme için yeni parçacık gir #{}:"
 
@@ -305,77 +305,77 @@ msgstr "Düğme için yeni parçacık gir #{}:"
 #. be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
 #. Translators: cancel button of "New Input Device" dialog. It used to be
 #. stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
-#: ../Onboard/KeyboardWidget.py:1795 ../Onboard/WindowUtils.py:1163
+#: ../Onboard/KeyboardWidget.py:1813 ../Onboard/WindowUtils.py:1163
 msgid "_Cancel"
 msgstr "_Vazgeç"
 
-#: ../Onboard/KeyboardWidget.py:1796
+#: ../Onboard/KeyboardWidget.py:1814
 msgid "_Save snippet"
 msgstr "Parçacığı _kaydet"
 
-#: ../Onboard/KeyboardWidget.py:1816
+#: ../Onboard/KeyboardWidget.py:1834
 msgid "_Button label:"
 msgstr "_Düğme etiketi:"
 
-#: ../Onboard/KeyboardWidget.py:1820
+#: ../Onboard/KeyboardWidget.py:1838
 msgid "S_nippet:"
 msgstr "_Parçacık:"
 
-#: ../Onboard/KeyboardWidget.py:2048
+#: ../Onboard/KeyboardWidget.py:2066
 msgid "Other _Languages"
 msgstr "Diğer _Diller"
 
-#: ../Onboard/KeyboardWidget.py:2092
+#: ../Onboard/KeyboardWidget.py:2110
 msgid "_Remove suggestion…"
 msgstr "Öneriyi kaldı_r"
 
-#: ../Onboard/KeyboardWidget.py:2148
+#: ../Onboard/KeyboardWidget.py:2166
 msgid "Remove word suggestion"
 msgstr "Kelime önerisini kaldır"
 
-#: ../Onboard/KeyboardWidget.py:2159
+#: ../Onboard/KeyboardWidget.py:2177
 msgid "Remove '{}' everywhere."
 msgstr "Her yerdeki '{}' işaretini kaldir"
 
-#: ../Onboard/KeyboardWidget.py:2169
+#: ../Onboard/KeyboardWidget.py:2187
 msgid "This will only affect learned suggestions."
 msgstr "Bu sadece öğrenilen öneriyi etkileyecek."
 
-#: ../Onboard/KeyboardWidget.py:2209
+#: ../Onboard/KeyboardWidget.py:2227
 #, fuzzy
 msgid "Remove '{}' only where it occurs at text begin."
 msgstr "Metinde sadece '{}' ile başlayanları kaldır"
 
-#: ../Onboard/KeyboardWidget.py:2212
+#: ../Onboard/KeyboardWidget.py:2230
 #, fuzzy
 msgid "Remove '{}' only where it occurs at sentence begin."
 msgstr "Bu cümlede sadece '{}' ile başlayanları kaldır"
 
-#: ../Onboard/KeyboardWidget.py:2215
+#: ../Onboard/KeyboardWidget.py:2233
 #, fuzzy
 msgid "Remove '{}' only where it occurs after numbers."
 msgstr "Metinde sadece '{}' ile başlayanları kaldır"
 
-#: ../Onboard/KeyboardWidget.py:2218
+#: ../Onboard/KeyboardWidget.py:2236
 #, fuzzy
 msgid "Remove '{}' only where it occurs after '{}'."
 msgstr "Metinde sadece '{}' ile başlayanları kaldır"
 
-#: ../Onboard/KeyboardWidget.py:2258
+#: ../Onboard/KeyboardWidget.py:2276
 #, fuzzy
 msgid "_Close"
 msgstr "_Kapat"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2302 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
 msgid "Core layouts"
 msgstr "Temel düzenler"
 
-#: ../Onboard/KeyboardWidget.py:2303 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
 msgid "Contributions"
 msgstr "Katkı Sağlayanlar"
 
-#: ../Onboard/KeyboardWidget.py:2304 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
 msgid "My layouts"
 msgstr "Düzenlerim"
 
@@ -771,7 +771,7 @@ msgstr "Bir basıya bas..."
 msgid "Press a key..."
 msgstr "Bir basıya basın..."
 
-#: ../Onboard/utils.py:1680
+#: ../Onboard/utils.py:1691
 msgid "failed to create directory '{}': {}"
 msgstr "'{}': {} klasörü oluşturulamadı"
 

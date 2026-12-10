@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 21:00+0100\n"
+"POT-Creation-Date: 2026-12-10 01:31+0100\n"
 "PO-Revision-Date: 2012-06-30 17:15+0000\n"
 "Last-Translator: Francesco Fumanti <Unknown>\n"
 "Language-Team: Danish <da@li.org>\n"
@@ -276,7 +276,7 @@ msgid "Onboard on-screen keyboard"
 msgstr "Onboard - skærmtastatur"
 
 #. Default dialog title: name of the application
-#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2139
+#: ../Onboard/KbdWindow.py:194 ../Onboard/KeyboardWidget.py:2157
 #: ../Onboard/WindowUtils.py:1127 ../data/onboard-autostart.desktop.in.h:1
 #: ../data/onboard.desktop.in.h:1
 msgid "Onboard"
@@ -289,17 +289,17 @@ msgstr ""
 "alfakanaler"
 
 #. Title of the snippets dialog for existing snippets
-#: ../Onboard/KeyboardWidget.py:1727
+#: ../Onboard/KeyboardWidget.py:1745
 msgid "Edit snippet #{}"
 msgstr "Redigér tekststump #{}"
 
 #. Title of the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1731
+#: ../Onboard/KeyboardWidget.py:1749
 msgid "New snippet"
 msgstr "Ny stump"
 
 #. Message in the snippets dialog for new snippets
-#: ../Onboard/KeyboardWidget.py:1733
+#: ../Onboard/KeyboardWidget.py:1751
 msgid "Enter a new snippet for button #{}:"
 msgstr "Indtast en ny tekststump for knappen #{}:"
 
@@ -307,77 +307,77 @@ msgstr "Indtast en ny tekststump for knappen #{}:"
 #. be stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
 #. Translators: cancel button of "New Input Device" dialog. It used to be
 #. stock item STOCK_CANCEL until Gtk 3.10 deprecated those.
-#: ../Onboard/KeyboardWidget.py:1795 ../Onboard/WindowUtils.py:1163
+#: ../Onboard/KeyboardWidget.py:1813 ../Onboard/WindowUtils.py:1163
 msgid "_Cancel"
 msgstr "_Annullér"
 
-#: ../Onboard/KeyboardWidget.py:1796
+#: ../Onboard/KeyboardWidget.py:1814
 msgid "_Save snippet"
 msgstr "_Gem stump"
 
-#: ../Onboard/KeyboardWidget.py:1816
+#: ../Onboard/KeyboardWidget.py:1834
 msgid "_Button label:"
 msgstr "_Knapetiket:"
 
-#: ../Onboard/KeyboardWidget.py:1820
+#: ../Onboard/KeyboardWidget.py:1838
 msgid "S_nippet:"
 msgstr "_Stump:"
 
-#: ../Onboard/KeyboardWidget.py:2048
+#: ../Onboard/KeyboardWidget.py:2066
 msgid "Other _Languages"
 msgstr "_Andre sprog"
 
-#: ../Onboard/KeyboardWidget.py:2092
+#: ../Onboard/KeyboardWidget.py:2110
 msgid "_Remove suggestion…"
 msgstr "Fje_rn forslag..."
 
-#: ../Onboard/KeyboardWidget.py:2148
+#: ../Onboard/KeyboardWidget.py:2166
 msgid "Remove word suggestion"
 msgstr "Fjern ordforslag"
 
-#: ../Onboard/KeyboardWidget.py:2159
+#: ../Onboard/KeyboardWidget.py:2177
 msgid "Remove '{}' everywhere."
 msgstr "Fjern \"{}\" overalt."
 
-#: ../Onboard/KeyboardWidget.py:2169
+#: ../Onboard/KeyboardWidget.py:2187
 msgid "This will only affect learned suggestions."
 msgstr "Dette vil kun påvirke lærte forslag."
 
-#: ../Onboard/KeyboardWidget.py:2209
+#: ../Onboard/KeyboardWidget.py:2227
 #, fuzzy
 msgid "Remove '{}' only where it occurs at text begin."
 msgstr "Fjern kun \"{}\" ved forekomst i tekstens begyndelse."
 
-#: ../Onboard/KeyboardWidget.py:2212
+#: ../Onboard/KeyboardWidget.py:2230
 #, fuzzy
 msgid "Remove '{}' only where it occurs at sentence begin."
 msgstr "Fjern kun \"{}\" ved forekomst i sætningens begyndelse."
 
-#: ../Onboard/KeyboardWidget.py:2215
+#: ../Onboard/KeyboardWidget.py:2233
 #, fuzzy
 msgid "Remove '{}' only where it occurs after numbers."
 msgstr "Fjern kun \"{}\" dér hvor det forekommer efter tal."
 
-#: ../Onboard/KeyboardWidget.py:2218
+#: ../Onboard/KeyboardWidget.py:2236
 #, fuzzy
 msgid "Remove '{}' only where it occurs after '{}'."
 msgstr "Fjern kun \"{}\" dér hvor det forekommer efter \"{}\"."
 
-#: ../Onboard/KeyboardWidget.py:2258
+#: ../Onboard/KeyboardWidget.py:2276
 #, fuzzy
 msgid "_Close"
 msgstr "_Luk"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2302 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
 msgid "Core layouts"
 msgstr "Kernelayouts"
 
-#: ../Onboard/KeyboardWidget.py:2303 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
 msgid "Contributions"
 msgstr "Bidrag"
 
-#: ../Onboard/KeyboardWidget.py:2304 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
 msgid "My layouts"
 msgstr ""
 
@@ -774,7 +774,7 @@ msgstr "Tryk på en knap..."
 msgid "Press a key..."
 msgstr "Tryk en tast..."
 
-#: ../Onboard/utils.py:1680
+#: ../Onboard/utils.py:1691
 msgid "failed to create directory '{}': {}"
 msgstr "mislykkedes med at oprette mappen '{}': {}"
 
