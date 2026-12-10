@@ -346,6 +346,17 @@ class TextChangerKeyStroke(TextChanger):
                 key_synth_candidates = [
                     KeySynthEnum.UINPUT,
                     KeySynthEnum.ATSPI]
+            elif WaylandUtils.is_xwayland():
+                # XTest events stay inside the XWayland server: X11 clients
+                # receive them, native Wayland clients (file managers,
+                # browsers, most GTK4/Qt6 applications) never do. uinput is
+                # routed by the compositor and reaches both, so prefer it
+                # and keep XTest only as a fallback for when /dev/uinput is
+                # unavailable.
+                key_synth_candidates = [
+                    KeySynthEnum.UINPUT,
+                    KeySynthEnum.XTEST,
+                    KeySynthEnum.ATSPI]
             else:
                 key_synth_candidates = [
                     KeySynthEnum.XTEST,
@@ -386,10 +397,11 @@ class TextChangerKeyStroke(TextChanger):
                         if id_ == KeySynthEnum.UINPUT:
                             uinput_failed_reason = str(ex)
 
-        # On Wayland, uinput is the only backend that can actually inject keys
-        # into arbitrary applications. If it failed, surface a one-time
-        # actionable error so the user knows what to do.
-        if WaylandUtils.is_wayland() and \
+        # On Wayland (native or routed through XWayland), uinput is the only
+        # backend that can actually inject keys into arbitrary applications.
+        # If it failed, surface a one-time actionable error so the user knows
+        # what to do.
+        if (WaylandUtils.is_wayland() or WaylandUtils.is_xwayland()) and \
            uinput_failed_reason is not None and \
            key_synth_id != KeySynthEnum.UINPUT:
             _logger.warning(
@@ -406,7 +418,7 @@ class TextChangerKeyStroke(TextChanger):
         # uinput's open() can succeed (so the OSError above was never
         # raised) while the resulting /dev/input/eventN is still unreadable
         # by the compositor -> keystrokes vanish silently. Detect that.
-        if WaylandUtils.is_wayland() and \
+        if (WaylandUtils.is_wayland() or WaylandUtils.is_xwayland()) and \
            key_synth_id == KeySynthEnum.UINPUT:
             ok, msg = WaylandUtils.diagnose_uinput_event_device(
                 UINPUT_DEVICE_NAME)
