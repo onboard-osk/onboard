@@ -707,10 +707,18 @@ class DomainTerminal(TextDomain):
                          unicode_str(ex))
             return None
 
-        context_lines, prompt_length, line, line_start, line_caret = \
-            self._get_text_after_prompt(
-                accessible, offset,
-                keyboard.get_last_typed_was_separator())
+        try:
+            context_lines, prompt_length, line, line_start, line_caret = \
+                self._get_text_after_prompt(
+                    accessible, offset,
+                    keyboard.get_last_typed_was_separator())
+        except Exception as ex:     # Private exception gi._glib.GError,
+                                    # e.g. "No such object path" when the
+                                    # terminal's accessible vanished
+                                    # after a window switch.
+            _logger.info("DomainTerminal.read_context(), text: " +
+                         unicode_str(ex))
+            return None
 
         if prompt_length:
             begin_of_text = True
