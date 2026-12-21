@@ -163,14 +163,14 @@ class RepositionMethodEnum:
 
 # window corners
 class Handle:
-    NORTH_WEST = Gdk.WindowEdge.NORTH_WEST
-    NORTH = Gdk.WindowEdge.NORTH
-    NORTH_EAST = Gdk.WindowEdge.NORTH_EAST
-    WEST = Gdk.WindowEdge.WEST
-    EAST = Gdk.WindowEdge.EAST
-    SOUTH_WEST = Gdk.WindowEdge.SOUTH_WEST
-    SOUTH = Gdk.WindowEdge.SOUTH
-    SOUTH_EAST   = Gdk.WindowEdge.SOUTH_EAST
+    NORTH_WEST = Gdk.SurfaceEdge.NORTH_WEST
+    NORTH = Gdk.SurfaceEdge.NORTH
+    NORTH_EAST = Gdk.SurfaceEdge.NORTH_EAST
+    WEST = Gdk.SurfaceEdge.WEST
+    EAST = Gdk.SurfaceEdge.EAST
+    SOUTH_WEST = Gdk.SurfaceEdge.SOUTH_WEST
+    SOUTH = Gdk.SurfaceEdge.SOUTH
+    SOUTH_EAST   = Gdk.SurfaceEdge.SOUTH_EAST
     class MOVE: pass
 
 Handle.EDGES  =   (Handle.EAST,
@@ -210,15 +210,15 @@ Handle.RESIZE_MOVE = Handle.RESIZERS + (Handle.MOVE, )
 Handle.ALL = Handle.RESIZE_MOVE
 
 Handle.CURSOR_TYPES = {
-    Handle.NORTH_WEST : Gdk.CursorType.TOP_LEFT_CORNER,
-    Handle.NORTH      : Gdk.CursorType.TOP_SIDE,
-    Handle.NORTH_EAST : Gdk.CursorType.TOP_RIGHT_CORNER,
-    Handle.WEST       : Gdk.CursorType.LEFT_SIDE,
-    Handle.EAST       : Gdk.CursorType.RIGHT_SIDE,
-    Handle.SOUTH_WEST : Gdk.CursorType.BOTTOM_LEFT_CORNER,
-    Handle.SOUTH      : Gdk.CursorType.BOTTOM_SIDE,
-    Handle.SOUTH_EAST : Gdk.CursorType.BOTTOM_RIGHT_CORNER,
-    Handle.MOVE       : Gdk.CursorType.FLEUR}
+    Handle.NORTH_WEST : "nw-resize",
+    Handle.NORTH      : "n-resize",
+    Handle.NORTH_EAST : "ne-resize",
+    Handle.WEST       : "w-resize",
+    Handle.EAST       : "e-resize",
+    Handle.SOUTH_WEST : "sw-resize",
+    Handle.SOUTH      : "s-resize",
+    Handle.SOUTH_EAST : "se-resize",
+    Handle.MOVE       : "move"}
 
 Handle.IDS = {
     Handle.EAST       : "E",

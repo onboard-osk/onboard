@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 # Copyright © 2014-2015 marmuta <marmvta@gmail.com>
+# Copyright © 2026 Onboard contributors
 #
 # This file is part of Onboard.
 #
@@ -9,19 +10,16 @@
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation; either version 3 of the License, or
 # (at your option) any later version.
-#
-# Onboard is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import optparse
-import gi
-gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk
+
+from Onboard.Version import require_gi_versions
+require_gi_versions()
+from gi.repository import GLib, Gtk
+
+from Onboard.WindowUtils import move_window
+from Onboard.XEmbed import XEmbedSocket
+
 
 parser = optparse.OptionParser(
     usage="Usage: %prog [options] [model1 model2 ...]")
@@ -41,33 +39,31 @@ options, args = parser.parse_args()
 
 verbose = options.verbose
 size = [int(val) for val in options.size.split("x")]
+loop = GLib.MainLoop()
 
 window = Gtk.Window()
-window.resize(*size)
+window.set_default_size(*size)
 if options.title:
     window.set_title(options.title)
-window.show()
-if options.x is not None and \
-   options.y is not None:
-    window.move(options.x, options.y)
+window.connect("close-request", lambda _window: loop.quit())
+window.present()
 
-socket = Gtk.Socket()
-socket.show()
-window.add(socket)
-
-if verbose:
-    print("Socket ID=", socket.get_id())
-window.connect("destroy", lambda w: Gtk.main_quit())
+if options.x is not None and options.y is not None:
+    move_window(window, options.x, options.y)
 
 
 def plugged_event(widget):
     if verbose:
-        print("I (", widget, ") have just had a plug inserted!")
+        print("XEmbed client inserted into", widget.get_id())
 
 
-socket.connect("plug-added", plugged_event)
+socket = XEmbedSocket(window, *size, on_embedded=plugged_event)
+if verbose:
+    print("Socket ID=", socket.get_id())
 
 if args:
     socket.add_id(int(args[0]))
 
-Gtk.main()
+loop.run()
+socket.destroy()
+window.destroy()

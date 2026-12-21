@@ -337,7 +337,7 @@ delayed-stroke: generate key-press and key-release on button-release, there is n
             <description>Delay in seconds between generated key-strokes when inserting word suggestions or snippets. Mainly meant to work around key-stroke losses in Firefox and other Gtk-2 applications. Has no effect on Gtk-3 applications.</description>
         </key>
         <key name="popup-duration" type="d">
-            <default>0.06</default>
+            <default>0.2</default>
             <summary>Popup duration</summary>
             <description>Affects how long a key popup stays open.</description>
         </key>

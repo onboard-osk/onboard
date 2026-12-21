@@ -35,6 +35,26 @@ import logging
 _logger = logging.getLogger(__name__)
 
 
+_osk_util = None
+
+
+def get_root_pointer():
+    """
+    Poll the X11 root pointer through the native helper.
+
+    Returns (x, y, modifier/button state), or None on non-X11 displays. X11
+    button bits have the same values as Gdk.ModifierType.BUTTON[123]_MASK.
+    The previous ctypes implementation passed GdkX11's xlib.Display wrapper
+    to XQueryPointer and raised ArgumentError on every call.
+    """
+    global _osk_util
+    try:
+        if _osk_util is None:
+            _osk_util = osk.Util()
+        return _osk_util.get_root_pointer()
+    except (AttributeError, RuntimeError, OSError):
+        return None
+
 class XIEventType:
     """ enum of XInput events """
     DeviceChanged     = 1

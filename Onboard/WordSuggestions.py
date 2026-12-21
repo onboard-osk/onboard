@@ -27,7 +27,7 @@ import weakref
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository import Gtk, Pango
+from gi.repository import GLib, Gtk, Pango
 
 import logging
 _logger = logging.getLogger(__name__)
@@ -2549,7 +2549,7 @@ class WordListPanel(LayoutPanel):
         spacing = self._get_entry_spacing()
         x = 0.0
 
-        # context = Gdk.pango_context_get()
+        # WordKey owns the shared Pango layouts used for key labels.
         pango_layout = WordKey.get_pango_layout(None, font_size)
         button_infos = []
         filled_up = False
@@ -2767,25 +2767,40 @@ class ModelErrorRecovery:
         else:
             buttons = Gtk.ButtonsType.OK
 
-        message_type = Gtk.MessageType.QUESTION
         dialog = Gtk.MessageDialog(message_type=message_type,
                                    buttons=buttons)
         dialog.set_markup(markup)
         if parent:
             dialog.set_transient_for(parent)
 
-        # Don't hide dialog behind the keyboard in force-to-top mode.
-        if config.is_force_to_top():
-            dialog.set_position(Gtk.WindowPosition.CENTER)
-
+        # GTK4 positions transient dialogs relative to their parent. When no
+        # parent is provided, the compositor chooses the initial position.
         if keyboard:
             keyboard.on_focusable_gui_opening()
-        response = dialog.run()
+
+        loop = GLib.MainLoop()
+        result = [Gtk.ResponseType.NONE]
+
+        def on_response(_dialog, response):
+            result[0] = response
+            loop.quit()
+
+        def on_close_request(_dialog):
+            result[0] = Gtk.ResponseType.CANCEL
+            loop.quit()
+            return False
+
+        dialog.connect("response", on_response)
+        dialog.connect("close-request", on_close_request)
+        dialog.set_modal(True)
+        dialog.present()
+        loop.run()
         dialog.destroy()
+
         if keyboard:
             keyboard.on_focusable_gui_closed()
 
-        return response == Gtk.ResponseType.YES
+        return result[0] == Gtk.ResponseType.YES
 
     def get_backup_filename(self, filename):
         return ModelCache.get_backup_filename(filename)

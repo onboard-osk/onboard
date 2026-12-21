@@ -20,7 +20,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <gdk/gdkx.h>
+#include <gdk/x11/gdkx.h>
 #include <gdk/gdkkeysyms.h>
 
 #include <X11/keysym.h>
@@ -593,9 +593,14 @@ virtkey_x_init (VirtkeyBase *base)
         PyErr_SetString (OSK_EXCEPTION, "not an X display");
         return -1;
     }
-    this->xdisplay = GDK_DISPLAY_XDISPLAY (display);
+    this->xdisplay = osk_x_get_display ();
+    if (!this->xdisplay)
+    {
+        PyErr_SetString (OSK_EXCEPTION, "failed to open an X11 display");
+        return -1;
+    }
 
-    // Init Xkb just in case, even though Gdk should have done so already.
+    // Init Xkb for the extension's independent X11 connection.
     if (!XkbLibraryVersion (&xkb_major, &xkb_minor))
     {
         PyErr_Format (OSK_EXCEPTION,

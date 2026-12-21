@@ -456,6 +456,12 @@ class LayoutLoaderSVG:
                 # try svg_id first, if there is one
                 if key.svg_id != key.id:
                     svg_node = svg_nodes.get(key.svg_id)
+                    if svg_node is None:
+                        # Physical-layout remaps (e.g. RTRN -> RTRN_ansi)
+                        # may point at ids a theme doesn't provide. Never
+                        # drop a key just because the special geometry is
+                        # missing; fall back to the generic id.
+                        svg_node = svg_nodes.get(key.id)
                 else:
                     # then the regular id
                     svg_node = svg_nodes.get(key.id)

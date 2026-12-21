@@ -37,7 +37,7 @@ from optparse import OptionParser, OptionGroup
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository import Gtk, Gio, GLib
+from gi.repository import Gdk, Gtk, Gio, GLib
 
 from Onboard.WindowUtils    import show_confirmation_dialog
 from Onboard.utils          import Version, \
@@ -141,7 +141,10 @@ class Config(ConfigObject):
     # launched by ...
     (LAUNCHER_NONE,
      LAUNCHER_GSS,
-     LAUNCHER_UNITY_GREETER) = range(3)
+     LAUNCHER_ARCTICA_GREETER) = range(3)
+    # 1.4.4 renamed the Unity greeter to Arctica; keep the old name as an
+    # alias so existing callers keep working.
+    LAUNCHER_UNITY_GREETER = LAUNCHER_ARCTICA_GREETER
 
     # extension of layout files
     LAYOUT_FILE_EXTENSION = ".onboard"
@@ -307,13 +310,6 @@ class Config(ConfigObject):
         self.quirks = None  # WMQuirks instance, provided by KbdWindow for now
         self.startup_delay = options.startup_delay
 
-        # optionally log to file; everything, including stack traces
-        if 0:
-            options.debug = "debug"
-            logfile = open("/tmp/onboard.log", "w")
-            sys.stdout = logfile
-            sys.stderr = logfile
-
         # setup logging
         min_level_name = None
         max_level_name = None
@@ -339,12 +335,12 @@ class Config(ConfigObject):
                 if options.launched_by == "gnome-screensaver":
                     self.launched_by = self.LAUNCHER_GSS
                 elif options.launched_by == "unity-greeter":
-                    self.launched_by = self.LAUNCHER_UNITY_GREETER
+                    self.launched_by = self.LAUNCHER_ARCTICA_GREETER
             else:
                 if Process.was_launched_by("gnome-screensaver"):
                     self.launched_by = self.LAUNCHER_GSS
                 elif "UNITY_GREETER_DBUS_NAME" in os.environ:
-                    self.launched_by = self.LAUNCHER_UNITY_GREETER
+                    self.launched_by = self.LAUNCHER_ARCTICA_GREETER
 
         self.is_running_from_source = self._is_running_from_source()
         if self.is_running_from_source:
@@ -704,7 +700,7 @@ class Config(ConfigObject):
 
         # unity greeter (very optional)
         self.unity_greeter = None
-        if self.launched_by == self.LAUNCHER_UNITY_GREETER:
+        if self.launched_by == self.LAUNCHER_ARCTICA_GREETER:
             try:
                 self.unity_greeter = ConfigUnityGreeter(self)
                 self.children.append(self.unity_greeter)
@@ -1089,9 +1085,14 @@ class Config(ConfigObject):
         return bool(self.mousetweaks) and self.mousetweaks.is_active()
 
     def is_visible_on_start(self):
+        # A D-Bus activated instance is always created for a pending
+        # visibility request: the desktop's keyboard toggle activates the
+        # service and then calls ToggleVisible(). Starting visible would
+        # make that first request hide the keyboard instead of showing it.
         return self.xid_mode or \
                not self.start_minimized and \
-               not self.auto_show.enabled
+               not self.auto_show.enabled and \
+               not os.environ.get("DBUS_STARTER_ADDRESS")
 
     def is_auto_show_enabled(self):
         return not self.xid_mode and \
@@ -1138,6 +1139,17 @@ class Config(ConfigObject):
         # to flip the flag on a Wayland window.
         if self.is_running_on_wayland():
             return False
+        # Wayland sessions routed through XWayland (compositors without
+        # wlr-layer-shell or a KWin-rule equivalent) run the keyboard as an
+        # ordinary X11 toplevel. The compositor focuses it as soon as it is
+        # clicked, regardless of WM_HINTS input=False and
+        # _NET_WM_USER_TIME=0, and from then on delivers the synthesized
+        # keys back to Onboard itself instead of the user's text field.
+        # An override-redirect surface is unmanaged and can never take the
+        # X input focus.
+        from Onboard import WaylandUtils
+        if WaylandUtils.is_xwayland():
+            return self.quirks.can_set_override_redirect(self)
         return self.is_force_to_top() and \
                self.quirks.can_set_override_redirect(self)
 
@@ -1419,7 +1431,7 @@ class Config(ConfigObject):
 
         # Starting with Vivid's unity greeter try to get the filename
         # from the greeter's schema.
-        if self.launched_by == self.LAUNCHER_UNITY_GREETER:
+        if self.launched_by == self.LAUNCHER_ARCTICA_GREETER:
             fn = self._get_desktop_background_filename_from_schema(
                      "com.canonical.unity-greeter", "background")
 
@@ -1496,11 +1508,14 @@ class Config(ConfigObject):
 
         # when run from source
         if self._is_running_from_source():
-            # Add the data directory to the icon search path
-            icon_theme = Gtk.IconTheme.get_default()
+            # Add the data directory to this display's icon search path.
+            # Gtk.IconTheme has no process-global instance in GTK4.
+            display = Gdk.Display.get_default()
             src_path = self._get_source_path()
-            src_icon_path = os.path.join(src_path, "icons")
-            icon_theme.append_search_path(src_icon_path)
+            if display is not None:
+                icon_theme = Gtk.IconTheme.get_for_display(display)
+                src_icon_path = os.path.join(src_path, "icons")
+                icon_theme.add_search_path(src_icon_path)
             result = src_path
         # when installed to /usr/local
         elif os.path.exists(os.path.join(LOCAL_INSTALL_DIR, "themes", "Classic Onboard.theme")):

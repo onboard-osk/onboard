@@ -20,8 +20,8 @@
 """
 Wayland-related runtime helpers.
 
-This module isolates all Wayland / GtkLayerShell concerns so the rest of the
-code base doesn't have to repeat the same try/except dance.
+This module isolates all Wayland / gtk4-layer-shell concerns so the rest of
+the code base doesn't have to repeat the same try/except dance.
 """
 
 from __future__ import division, print_function, unicode_literals
@@ -307,18 +307,23 @@ def install_kwin_rule(app_id="onboard",
 
 
 def _get_layer_shell():
-    """ Lazy-import GtkLayerShell. Returns the module or None. """
+    """
+    Lazy-import the GTK4 layer-shell library (Gtk4LayerShell-1.0).
+
+    Returns the module or None. The GTK3-era GtkLayerShell-0.1 namespace is
+    deliberately not used: it cannot be loaded into a GTK4 process.
+    """
     global _layer_shell, _layer_shell_checked
     if _layer_shell_checked:
         return _layer_shell
     _layer_shell_checked = True
     try:
-        gi.require_version("GtkLayerShell", "0.1")
-        from gi.repository import GtkLayerShell
-        _layer_shell = GtkLayerShell
-        _logger.debug("GtkLayerShell loaded")
+        gi.require_version("Gtk4LayerShell", "1.0")
+        from gi.repository import Gtk4LayerShell
+        _layer_shell = Gtk4LayerShell
+        _logger.debug("Gtk4LayerShell loaded")
     except (ValueError, ImportError) as e:
-        _logger.info("GtkLayerShell not available: {}".format(e))
+        _logger.info("Gtk4LayerShell not available: {}".format(e))
         _layer_shell = None
     return _layer_shell
 
@@ -327,7 +332,7 @@ def is_layer_shell_supported_by_compositor():
     """
     True only when the running Wayland compositor actually exposes
     ``zwlr_layer_shell_v1``. Distinct from :func:`is_layer_shell_available`,
-    which only checks whether the GtkLayerShell typelib is importable.
+    which only checks whether the Gtk4LayerShell typelib is importable.
 
     Mutter (GNOME) advertises no such global, so this returns False
     there even though the library is installed system-wide on most distros.

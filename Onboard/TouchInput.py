@@ -31,7 +31,7 @@ import copy
 
 from Onboard.Version import require_gi_versions
 require_gi_versions()
-from gi.repository         import Gdk
+from gi.repository         import Gdk, Gtk
 
 from Onboard.utils         import EventSource
 from Onboard.Timer         import Timer
@@ -61,6 +61,112 @@ DRAG_GESTURE_THRESHOLD2 = 40**2  # square of the distance in pixels until
 # sequence id of core pointer events (single-touch/click events)
 POINTER_SEQUENCE = 0
 
+
+def get_event_root_point(widget, point):
+    """
+    Return a desktop coordinate for a widget-local point.
+
+    GTK4 deliberately no longer exposes global coordinates. WindowUtils keeps
+    the desktop-coordinate conversion in one place for Onboard's X11 window
+    management and XInput paths. Keep this small fallback so the event adapter
+    remains usable before a widget is realized and in controller unit tests.
+    """
+    try:
+        from Onboard.WindowUtils import canvas_to_root_window_point
+        return canvas_to_root_window_point(widget, point)
+    except (AttributeError, ImportError, TypeError):
+        toplevel = widget.get_kbd_window() \
+                   if hasattr(widget, "get_kbd_window") else widget
+        if hasattr(toplevel, "get_position"):
+            try:
+                pos = toplevel.get_position()
+                return point[0] + pos[0], point[1] + pos[1]
+            except (AttributeError, TypeError):
+                pass
+        return point
+
+
+class GtkInputEvent:
+    """
+    Toolkit-neutral view of a GTK4 controller event.
+
+    XInput's synthesized osk.DeviceEvent objects already use this interface.
+    Keeping it here lets XInput, click remapping, popups and scanner code share
+    the existing event and InputSequence paths without depending on GTK3 event
+    objects (which cannot be constructed on GTK4).
+    """
+
+    def __init__(self, widget, controller, event, event_type, point=None,
+                 button=0, sequence=None, state=None, source_device=None):
+        self.widget = widget
+        self.controller = controller
+        self.event = event
+        self.type = event_type
+        self.xi_type = None
+        self.device_id = 0
+        self.source_id = 0
+        self.xid_event = 0
+        self.sequence = sequence
+        self.touch = self
+        self.button = button
+        self.state = state if state is not None else \
+                     controller.get_current_event_state()
+        self._source_device = source_device
+        self.time = event.get_time() if event else \
+                    controller.get_current_event_time()
+
+        if point is None:
+            ok, x, y = event.get_position()
+            point = (x, y) if ok else (0.0, 0.0)
+        self.x, self.y = point
+        self.x_root, self.y_root = get_event_root_point(widget, point)
+
+    def get_time(self):
+        return self.time
+
+    def get_source_device(self):
+        if self._source_device is not None:
+            return self._source_device
+        if self.event:
+            device = self.event.get_device()
+            if device is not None:
+                return device
+        return self.controller.get_current_event_device()
+
+    def __repr__(self):
+        return "{}(type={}, point=({}, {}), button={}, sequence={})" \
+               .format(type(self).__name__, self.type, self.x, self.y,
+                       self.button, self.sequence)
+
+
+class TouchEventController(Gtk.EventControllerLegacy):
+    """Forward every native touch event without a point-count limit."""
+
+    def __init__(self, source):
+        Gtk.EventControllerLegacy.__init__(self)
+        self._source = source
+        self.connect("event", self._on_event)
+
+    def _on_event(self, controller, event):
+        event_type = event.get_event_type()
+        if event_type not in (Gdk.EventType.TOUCH_BEGIN,
+                              Gdk.EventType.TOUCH_UPDATE,
+                              Gdk.EventType.TOUCH_END,
+                              Gdk.EventType.TOUCH_CANCEL):
+            return False
+
+        ok, x, y = event.get_position()
+        point = (x, y) if ok else (0.0, 0.0)
+        adapted = self._source._new_gtk_event(
+            controller, event_type, point, 1,
+            event.get_event_sequence(), event)
+        self._source._on_touch_event(self._source, adapted)
+
+        # Do not claim the event: other controllers and popup targets must
+        # continue to receive synthesized pointer notifications.
+        return False
+
+
 class InputEventSource(EventSource, XIDeviceEventLogger):
     """
     Setup and handle GTK or XInput device events.
@@ -72,8 +178,12 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
         EventSource.__init__(self, ["button-release"])
         XIDeviceEventLogger.__init__(self)
 
-        self._gtk_handler_ids = None
+        self._gtk_controllers = []
         self._device_manager = None
+        self._touch_events_enabled = False
+        self._touch_controllers_installed = False
+        self._gtk_touch_sequence_ids = {}
+        self._next_gtk_touch_sequence_id = 1
 
         self._master_device = None      # receives enter/leave events
         self._master_device_id = None   # for convenience/performance
@@ -105,8 +215,10 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
         """ Mark source device as actively receiving touch events """
         self._touch_active.add(id(device))
 
+    def clear_device_touch_active(self, device):
+        self._touch_active.discard(id(device))
+
     def is_device_touch_active(self, device):
-        """ Mark source device as actively receiving touch events """
         return id(device) in self._touch_active
 
     def _on_realize_event(self, user_data):
@@ -157,39 +269,143 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
                     self._register_gtk_events(True)
 
     def _register_gtk_events(self, register):
-        """ Setup GTK event handling """
-        if register:
-            event_mask = Gdk.EventMask.BUTTON_PRESS_MASK | \
-                              Gdk.EventMask.BUTTON_RELEASE_MASK | \
-                              Gdk.EventMask.POINTER_MOTION_MASK | \
-                              Gdk.EventMask.LEAVE_NOTIFY_MASK | \
-                              Gdk.EventMask.ENTER_NOTIFY_MASK
-            if self._touch_events_enabled:
-                event_mask |= Gdk.EventMask.TOUCH_MASK
+        """Install GTK4 event controllers; no event masks exist in GTK4."""
+        self._remove_gtk_controllers()
+        if not register:
+            return
 
-            self.add_events(event_mask)
+        # Buttons are separated from native touch events. The latter arrive
+        # through TouchEventController, so emulated touch clicks are discarded
+        # by _can_handle_pointer_event as in the GTK3 input path.
+        click = Gtk.GestureClick()
+        click.set_button(0)
+        click.set_touch_only(False)
+        click.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        click.connect("pressed", self._on_gtk_pressed)
+        click.connect("released", self._on_gtk_released)
+        click.connect("cancel", self._on_gtk_click_cancel)
+        self._add_gtk_controller(click)
 
-            self._gtk_handler_ids = [
-                self.connect("button-press-event",
-                             self._on_button_press_event),
-                self.connect("button_release_event",
-                             self._on_button_release_event),
-                self.connect("motion-notify-event",
-                             self._on_motion_event),
-                self.connect("enter-notify-event",
-                             self._on_enter_notify),
-                self.connect("leave-notify-event",
-                             self._on_leave_notify),
-                self.connect("touch-event",
-                             self._on_touch_event),
-            ]
+        touch = TouchEventController(self)
+        touch.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        self._add_gtk_controller(touch)
 
-        else:
+        motion = Gtk.EventControllerMotion()
+        motion.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        motion.connect("motion", self._on_gtk_motion)
+        motion.connect("enter", self._on_gtk_enter)
+        motion.connect("leave", self._on_gtk_leave)
+        self._add_gtk_controller(motion)
 
-            if self._gtk_handler_ids:
-                for id in self._gtk_handler_ids:
-                    self.disconnect(id)
-                self._gtk_handler_ids = None
+        # Pen/eraser contacts and hover are delivered explicitly; do not rely
+        # solely on their emulation of a mouse.
+        stylus = Gtk.GestureStylus()
+        stylus.set_propagation_phase(Gtk.PropagationPhase.TARGET)
+        stylus.connect("down", self._on_gtk_stylus_down)
+        stylus.connect("motion", self._on_gtk_stylus_motion)
+        stylus.connect("up", self._on_gtk_stylus_up)
+        self._add_gtk_controller(stylus)
+
+        self._update_touch_controllers()
+
+    def _add_gtk_controller(self, controller):
+        self.add_controller(controller)
+        self._gtk_controllers.append(controller)
+
+    def _remove_gtk_controllers(self):
+        for controller in self._gtk_controllers:
+            self.remove_controller(controller)
+        self._gtk_controllers = []
+        self._gtk_touch_sequence_ids = {}
+        self._next_gtk_touch_sequence_id = 1
+        self._touch_controllers_installed = False
+
+    def _update_touch_controllers(self):
+        # The touch controller is installed permanently. Its callbacks veto
+        # touch handling when disabled; retaining the controller avoids losing
+        # active sequences when the setting changes mid-gesture.
+        self._touch_controllers_installed = True
+
+    def _new_gtk_event(self, controller, event_type, point=None, button=0,
+                       sequence=None, event=None):
+        return GtkInputEvent(self, controller,
+                             event or controller.get_current_event(),
+                             event_type, point, button, sequence)
+
+    def _on_gtk_pressed(self, gesture, n_press, x, y):
+        # Deliver repeat presses too: GestureClick counts them, whereas the
+        # removed BUTTON_2BUTTON_PRESS event no longer exists. Onboard performs
+        # its own timing-based double-click handling in KeyboardWidget.
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_PRESS,
+                                      (x, y), gesture.get_current_button())
+        self._on_button_press_event(self, adapted)
+
+    def _on_gtk_released(self, gesture, n_press, x, y):
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_RELEASE,
+                                      (x, y), gesture.get_current_button())
+        self._on_button_release_event(self, adapted)
+        EventSource.emit(self, "button-release", adapted)
+
+    def _on_gtk_click_cancel(self, gesture, sequence):
+        ok, x, y = gesture.get_point(sequence)
+        if not ok:
+            return
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_RELEASE,
+                                      (x, y), gesture.get_current_button(),
+                                      sequence)
+        self._on_button_release_event(self, adapted)
+        EventSource.emit(self, "button-release", adapted)
+
+    def _on_gtk_stylus_down(self, gesture, x, y):
+        self._stylus_active = True
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_PRESS,
+                                      (x, y), gesture.get_current_button() or 1)
+        self._on_button_press_event(self, adapted)
+
+    def _on_gtk_stylus_motion(self, gesture, x, y):
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.MOTION_NOTIFY,
+                                      (x, y))
+        self._on_motion_event(self, adapted)
+
+    def _on_gtk_stylus_up(self, gesture, x, y):
+        self._stylus_active = False
+        adapted = self._new_gtk_event(gesture, Gdk.EventType.BUTTON_RELEASE,
+                                      (x, y), gesture.get_current_button() or 1)
+        self._on_button_release_event(self, adapted)
+        EventSource.emit(self, "button-release", adapted)
+
+    def _on_gtk_enter(self, controller, x, y):
+        adapted = self._new_gtk_event(controller, Gdk.EventType.ENTER_NOTIFY,
+                                      (x, y))
+        self._on_enter_notify(self, adapted)
+
+    def _on_gtk_leave(self, controller):
+        event = controller.get_current_event()
+        point = (0.0, 0.0)
+        if event:
+            ok, x, y = event.get_position()
+            if ok:
+                point = (x, y)
+        adapted = self._new_gtk_event(controller, Gdk.EventType.LEAVE_NOTIFY,
+                                      point)
+        self._on_leave_notify(self, adapted)
+
+    def _on_gtk_motion(self, controller, x, y):
+        # Keep pressed pointer motion flowing: there is no Gtk.GestureDrag in
+        # the GTK4 controller set, and drag-selection/window dragging depend
+        # on it. Stylus motion is delivered by GestureStylus; skip the
+        # duplicate from EventControllerMotion while a pen is down.
+        if self._stylus_active:
+            return
+        # When XInput is available it already delivers pressed motion and
+        # the root-pointer grab; dispatching it again here would feed every
+        # drag motion twice.
+        if self._device_manager is not None and \
+           controller.get_current_event_state() & BUTTON123_MASK:
+            return
+        adapted = self._new_gtk_event(controller, Gdk.EventType.MOTION_NOTIFY,
+                                      (x, y))
+        self._on_motion_event(self, adapted)
 
     def _register_xinput_events(self, register):
         """ Setup XInput event handling """
@@ -364,16 +580,18 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
                 log("_on_device_event5")
                 return
 
-        # bail if the window isn't realized yet
-        win = self.get_window()
+        # Bail if the widget isn't attached to a native surface yet.
+        win = self.get_surface() if hasattr(self, "get_surface") else None
+        if win is None:
+            native = self.get_native() if hasattr(self, "get_native") else None
+            win = native.get_surface() if native else None
         if not win:
             log("_on_device_event6")
             return
 
-        # scale coordinates in response to changes to
-        # org.gnome.desktop.interface scaling-factor
+        # Scale coordinates in response to changes to the display scale.
         try:
-            scale = win.get_scale_factor()  # from Gdk 3.10
+            scale = win.get_scale_factor()
             log("_on_device_event7 {}", scale)
             if scale and scale != 1.0:
                 scale = 1.0 / scale
@@ -399,9 +617,8 @@ class InputEventSource(EventSource, XIDeviceEventLogger):
 
             log("_on_device_event9")
 
-            # We only get root window coordinates for root window events,
-            # so convert them to our target window's coordinates.
-            rx, ry = win.get_root_coords(0, 0)
+            # Root-window events must be converted back to widget coordinates.
+            rx, ry = get_event_root_point(self, (0.0, 0.0))
             event.x = event.x_root - rx
             event.y = event.y_root - ry
 
@@ -496,6 +713,7 @@ class TouchInput(InputEventSource):
 
         self._last_event_was_touch = False
         self._last_sequence_time = 0
+        self._stylus_active = False
 
         self._gesture = NO_GESTURE
         self._gesture_begin_point = (0, 0)
@@ -533,7 +751,7 @@ class TouchInput(InputEventSource):
     @staticmethod
     def _get_event_source(event):
         device = event.get_source_device()
-        return device.get_source()
+        return device.get_source() if device else Gdk.InputSource.MOUSE
 
     def _can_handle_pointer_event(self, event):
         """
@@ -541,7 +759,7 @@ class TouchInput(InputEventSource):
         and wacom touch-screens with gestures enabled.
         """
         device = event.get_source_device()
-        source = device.get_source()
+        source = device.get_source() if device else Gdk.InputSource.MOUSE
 
         return not self._touch_events_enabled or \
                source != Gdk.InputSource.TOUCHSCREEN or \
@@ -622,7 +840,13 @@ class TouchInput(InputEventSource):
     def _on_touch_event(self, widget, event):
         self.log_event("_on_touch_event1 {}", self._get_event_source(event))
 
-        event_type = event.type
+        event_type = getattr(event, "type", None)
+        if event_type is None:
+            event_type = {
+                XIEventType.TouchBegin: Gdk.EventType.TOUCH_BEGIN,
+                XIEventType.TouchUpdate: Gdk.EventType.TOUCH_UPDATE,
+                XIEventType.TouchEnd: Gdk.EventType.TOUCH_END,
+            }.get(getattr(event, "xi_type", None), Gdk.EventType.NOTHING)
 
         # Set source_device touch-active to block processing of pointer events.
         # "touch-screens" that don't send touch events will keep having pointer
@@ -632,6 +856,8 @@ class TouchInput(InputEventSource):
         # touch sequence. _discard_stuck_input_sequences would clean that up,
         # but a key might get still get stuck in pressed state.
         device = event.get_source_device()
+        if device is None:
+            return False
         self.set_device_touch_active(device)
 
         if not self._can_handle_touch_event(event):
@@ -639,19 +865,33 @@ class TouchInput(InputEventSource):
             return
 
         touch = event.touch if hasattr(event, "touch") else event
-        id = str(touch.sequence)
+        if getattr(event, "controller", None) is not None and touch.sequence:
+            sequence_key = id(touch.sequence)
+            if event_type == Gdk.EventType.TOUCH_BEGIN or \
+               sequence_key not in self._gtk_touch_sequence_ids:
+                sequence_id = self._next_gtk_touch_sequence_id
+                self._next_gtk_touch_sequence_id += 1
+                self._gtk_touch_sequence_ids[sequence_key] = sequence_id
+            else:
+                sequence_id = self._gtk_touch_sequence_ids[sequence_key]
+            sequence_key_str = str(sequence_id)
+            if event_type in (Gdk.EventType.TOUCH_END,
+                              Gdk.EventType.TOUCH_CANCEL):
+                self._gtk_touch_sequence_ids.pop(sequence_key, None)
+        else:
+            sequence_key_str = str(touch.sequence)
         self._last_event_was_touch = True
 
         if event_type == Gdk.EventType.TOUCH_BEGIN:
             sequence = InputSequence()
-            sequence.init_from_touch_event(touch, id)
+            sequence.init_from_touch_event(touch, sequence_key_str)
             if len(self._input_sequences) == 0:
                 sequence.primary = True
 
             self._input_sequence_begin(sequence)
 
         elif event_type == Gdk.EventType.TOUCH_UPDATE:
-            sequence = self._input_sequences.get(id)
+            sequence = self._input_sequences.get(sequence_key_str)
             if not sequence is None:
                 sequence.point       = (touch.x, touch.y)
                 sequence.root_point  = (touch.x_root, touch.y_root)
@@ -667,7 +907,7 @@ class TouchInput(InputEventSource):
             elif event_type == Gdk.EventType.TOUCH_CANCEL:
                 pass
 
-            sequence = self._input_sequences.get(id)
+            sequence = self._input_sequences.get(sequence_key_str)
             if not sequence is None:
                 sequence.time = event.get_time()
                 self._input_sequence_end(sequence)
@@ -787,7 +1027,6 @@ class TouchInput(InputEventSource):
         if self._gesture_detected and \
            sequence.state & BUTTON123_MASK and \
            self._gesture == NO_GESTURE:
-            print("_gesture_sequence_update")
             point = sequence.point
             dx = self._gesture_begin_point[0] - point[0]
             dy = self._gesture_begin_point[1] - point[1]
@@ -886,7 +1125,9 @@ class InputSequence:
     def init_from_button_event(self, event):
         self.id          = POINTER_SEQUENCE
         self.point       = (event.x, event.y)
+        self.surface_point = self.point
         self.root_point  = (event.x_root, event.y_root)
+        self.device      = event.get_source_device()
         self.button      = event.button
         self.time        = event.get_time()
         self.update_time = time.time()
@@ -894,7 +1135,9 @@ class InputSequence:
     def init_from_motion_event(self, event):
         self.id          = POINTER_SEQUENCE
         self.point       = (event.x, event.y)
+        self.surface_point = self.point
         self.root_point  = (event.x_root, event.y_root)
+        self.device      = event.get_source_device()
         self.state       = event.state
         self.time        = event.get_time()
         self.update_time = time.time()
@@ -902,7 +1145,9 @@ class InputSequence:
     def init_from_touch_event(self, event, id):
         self.id          = id
         self.point       = (event.x, event.y)
+        self.surface_point = self.point
         self.root_point  = (event.x_root, event.y_root)
+        self.device      = event.get_source_device()
         self.button      = 1
         self.state       = Gdk.ModifierType.BUTTON1_MASK
         self.time        = event.time  # Begin event has no get_time() method,

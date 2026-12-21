@@ -27,6 +27,8 @@
 #include <Python.h>
 #include <structmember.h>
 #include <stdbool.h>
+#include <glib.h>
+#include <X11/Xlib.h>
 
 /**
  * Python2 to Python3 conversion
@@ -171,6 +173,30 @@ void __##__type_name##_register_type (PyObject *module) \
 #define OSK_FINISH_DEALLOC(o) (Py_TYPE(o)->tp_free ((PyObject *) (o)))
 
 extern PyObject *__osk_error;
+
+/*
+ * Native display support.  The X11 connection returned here is owned by the
+ * extension and is deliberately separate from GDK's connection.  Event
+ * filters are dispatched from a GLib fd source and can therefore never steal
+ * events from GTK4's X11 reader.
+ */
+typedef gboolean (*OskXEventFilterFunc) (XEvent *event, gpointer user_data);
+
+typedef struct {
+    Display       *display;
+    XErrorHandler  previous_handler;
+    gpointer       parent;
+    int            error_code;
+} OskXErrorTrap;
+
+Display *osk_x_get_display (void);
+bool     osk_wayland_is_available (void);
+void     osk_x_add_event_filter (OskXEventFilterFunc func, gpointer user_data);
+void     osk_x_remove_event_filter (OskXEventFilterFunc func,
+                                    gpointer user_data);
+void     osk_x_error_trap_push (OskXErrorTrap *trap, Display *display);
+int      osk_x_error_trap_pop (OskXErrorTrap *trap);
+void     osk_x_error_trap_pop_ignored (OskXErrorTrap *trap);
 
 void    __osk_virtkey_register_type      (PyObject *module);
 void    __osk_audio_register_type        (PyObject *module);

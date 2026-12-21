@@ -38,19 +38,19 @@ Depending on your distro and compositor, you may need to install these dependenc
 Debian/Ubuntu/Kubuntu:
 
 ```sh
-sudo apt install gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0
+sudo apt install gir1.2-gtk4layershell-1.0 gir1.2-atspi-2.0
 ```
 
 Arch:
 
 ```sh
-sudo pacman -S gtk-layer-shell at-spi2-core
+sudo pacman -S gtk4-layer-shell at-spi2-core
 ```
 
 Fedora:
 
 ```sh
-sudo dnf install gtk-layer-shell at-spi2-core
+sudo dnf install gtk4-layer-shell at-spi2-core
 ```
 
 ### 2. Enable `/dev/uinput` for your user
@@ -152,7 +152,7 @@ After installation you should see, in `onboard --debug=info`:
 
 ```
 INFO: Display server: Wayland (GNOME)
-INFO: gtk-layer-shell available: False
+INFO: gtk4-layer-shell available: False
 INFO: Onboard GNOME Shell extension 'onboard@onboard.local' installed and enabled at ~/.local/share/gnome-shell/extensions/onboard@onboard.local
 INFO: Using GNOME Shell extension for keyboard window (drag + resize stay available)
 INFO: Using key-synth 'KeySynthEnum.UINPUT'
@@ -218,7 +218,7 @@ GDK_BACKEND=wayland onboard
 ### Other compositors with layer-shell
 
 On Pop_OS, sway, Hyprland and other compositors that implement
-`zwlr_layer_shell_v1`, Onboard falls back to `gtk-layer-shell`. The
+`zwlr_layer_shell_v1`, Onboard falls back to `gtk4-layer-shell`. The
 keyboard becomes a layer surface anchored to the bottom of the screen,
 full width. Drag and resize through the compositor are unavailable,
 layer-shell surfaces aren't toplevel windows. In the future

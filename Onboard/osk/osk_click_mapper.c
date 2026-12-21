@@ -20,7 +20,6 @@
 
 #include "osk_module.h"
 
-#include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 
 
@@ -80,7 +79,6 @@ typedef struct {
 typedef struct {
     PyObject_HEAD
 
-    GdkDisplay *display;
     OskBMGrabInfo info;
     OskBMMapInfo map_info;
 } OskButtonMapper;
@@ -104,8 +102,6 @@ osk_click_mapper_init (OskButtonMapper *instance, PyObject *args, PyObject *kwds
     info->button = PRIMARY_BUTTON;
     info->click_type = CLICK_TYPE_SINGLE;
     info->enable_conversion = True;
-    instance->display = gdk_display_get_default ();
-
     map_info = &instance->map_info;
     memset(map_info, 0, sizeof(*map_info));
 
@@ -138,9 +134,8 @@ osk_click_mapper_dealloc (OskButtonMapper *instance)
 static Display*
 get_x_display (OskButtonMapper* instance)
 {
-    if (GDK_IS_X11_DISPLAY (instance->display)) // not on wayland?
-        return GDK_DISPLAY_XDISPLAY (instance->display);
-    return NULL;
+    (void) instance;
+    return osk_x_get_display ();
 }
 
 
@@ -390,27 +385,28 @@ can_convert_click(OskBMGrabInfo* info, int x_root, int y_root)
 static Bool
 start_grab(OskBMGrabInfo* info)
 {
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (info->xdisplay);
-    gdk_x11_display_error_trap_push (gdk_display);
+    OskXErrorTrap trap;
+
+    osk_x_error_trap_push (&trap, info->xdisplay);
     XGrabButton (info->xdisplay, Button1, info->modifier,
                  DefaultRootWindow (info->xdisplay),
                  False, // owner_events == False: Onboard itself can be clicked
                  ButtonPressMask | ButtonReleaseMask,
                  GrabModeSync, GrabModeAsync, None, None);
-    gdk_display_flush (gdk_display);
-    return !gdk_x11_display_error_trap_pop (gdk_display);
+    return !osk_x_error_trap_pop (&trap);
 }
 
 static void
 stop_grab(OskBMGrabInfo* info)
 {
-    GdkDisplay *gdk_display = gdk_x11_lookup_xdisplay (info->xdisplay);
-    gdk_x11_display_error_trap_push(gdk_display);
+    OskXErrorTrap trap;
+
+    osk_x_error_trap_push (&trap, info->xdisplay);
     XUngrabButton(info->xdisplay,
                   Button1,
                   info->modifier,
                   DefaultRootWindow(info->xdisplay));
-    gdk_x11_display_error_trap_pop_ignored(gdk_display);
+    osk_x_error_trap_pop_ignored (&trap);
 }
 
 typedef struct {
@@ -487,13 +483,11 @@ start_drag_polling (OskBMGrabInfo* info)
     g_timeout_add (100, (GSourceFunc) on_drag_polling, data);
 }
 
-static GdkFilterReturn
-osk_click_mapper_event_filter (GdkXEvent       *gdk_xevent,
-                       GdkEvent        *gdk_event,
-                       OskBMGrabInfo *info)
+static gboolean
+osk_click_mapper_event_filter (XEvent *event, gpointer user_data)
 {
+    OskBMGrabInfo *info = user_data;
     PyGILState_STATE state = PyGILState_Ensure();
-    XEvent *event = gdk_xevent;
 
     if (event->type == ButtonPress || event->type == ButtonRelease)
     {
@@ -583,7 +577,7 @@ osk_click_mapper_event_filter (GdkXEvent       *gdk_xevent,
 
     PyGILState_Release(state);
 
-    return GDK_FILTER_CONTINUE;
+    return G_SOURCE_CONTINUE;
 }
 
 static void
@@ -591,9 +585,7 @@ stop_convert_click(OskBMGrabInfo* info)
 {
     if (info->xdisplay)
     {
-        gdk_window_remove_filter (NULL,
-                                  (GdkFilterFunc) osk_click_mapper_event_filter,
-                                  info);
+        osk_x_remove_event_filter (osk_click_mapper_event_filter, info);
         stop_grab(info);
     }
     info->button = PRIMARY_BUTTON;
@@ -703,7 +695,13 @@ osk_click_mapper_convert_primary_click (PyObject *self, PyObject *args)
         Py_RETURN_NONE;
     }
 
-    dpy = GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
+    dpy = get_x_display (instance);
+    if (!dpy)
+    {
+        stop_convert_click (info);
+        PyErr_SetString (OSK_EXCEPTION, "not an X display");
+        return NULL;
+    }
     modifier = get_modifier_state (dpy);
 
     info->button = button;
@@ -720,7 +718,7 @@ osk_click_mapper_convert_primary_click (PyObject *self, PyObject *args)
         PyErr_SetString (OSK_EXCEPTION, "failed to grab button");
         return NULL;
     }
-    gdk_window_add_filter (NULL, (GdkFilterFunc) osk_click_mapper_event_filter, info);
+    osk_x_add_event_filter (osk_click_mapper_event_filter, info);
 
     // Make sure the grab can't get stuck for long. On the Nexus 7 this
     // is a frequent occurrence.

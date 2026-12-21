@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <requires lib="gtk+" version="3.0"/>
+  <requires lib="gtk" version="4.0"/>
   <object class="GtkAdjustment" id="backtrack_interval_adjustment">
     <property name="lower">0.10000000000000001</property>
     <property name="upper">5</property>
@@ -78,52 +78,50 @@
   <object class="GtkDialog" id="dialog">
     <property name="height_request">362</property>
     <property name="can_focus">False</property>
-    <property name="border_width">5</property>
     <property name="title" translatable="yes">Scanner Settings</property>
-    <property name="type_hint">dialog</property>
-    <child internal-child="vbox">
+    <child internal-child="content_area">
       <object class="GtkBox" id="dialog-vbox1">
+        <property name="margin-start">5</property>
+        <property name="margin-end">5</property>
+        <property name="margin-top">5</property>
+        <property name="margin-bottom">5</property>
         <property name="can_focus">False</property>
         <property name="orientation">vertical</property>
         <property name="spacing">2</property>
         <child internal-child="action_area">
-          <object class="GtkButtonBox" id="dialog-action_area1">
+          <object class="GtkBox" id="dialog-action_area1">
+            <property name="halign">end</property>
+            <property name="spacing">6</property>
             <property name="can_focus">False</property>
-            <property name="layout_style">end</property>
             <child>
               <object class="GtkButton" id="dialog_close_button">
                 <property name="label" translatable="yes" context="Label of the close button of the scanner settings dialog.">_Close</property>
-                <property name="use_action_appearance">False</property>
                 <property name="visible">True</property>
                 <property name="can_focus">True</property>
                 <property name="receives_default">True</property>
                 <property name="use_underline">True</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">0</property>
-              </packing>
             </child>
           </object>
-          <packing>
-            <property name="expand">False</property>
-            <property name="fill">True</property>
-            <property name="pack_type">end</property>
-            <property name="position">0</property>
-          </packing>
         </child>
         <child>
           <object class="GtkNotebook" id="notebook1">
+            <property name="margin-start">5</property>
+            <property name="margin-end">5</property>
+            <property name="margin-top">5</property>
+            <property name="margin-bottom">5</property>
+            <property name="vexpand">True</property>
             <property name="visible">True</property>
             <property name="can_focus">True</property>
-            <property name="border_width">5</property>
             <child>
               <object class="GtkBox" id="box2">
+                <property name="margin-start">12</property>
+                <property name="margin-end">12</property>
+                <property name="margin-top">12</property>
+                <property name="margin-bottom">12</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
                 <property name="valign">start</property>
-                <property name="border_width">12</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">6</property>
                 <child>
@@ -138,11 +136,6 @@
                       <attribute name="weight" value="bold"/>
                     </attributes>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkComboBox" id="scan_mode_combo">
@@ -157,17 +150,12 @@
                       </attributes>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">1</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkNotebook" id="scan_mode_notebook">
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
-                    <property name="margin_left">12</property>
+                    <property name="margin-start">12</property>
                     <property name="show_tabs">False</property>
                     <property name="show_border">False</property>
                     <child>
@@ -186,10 +174,6 @@
                             <property name="label" translatable="yes">_Step interval:</property>
                             <property name="use_underline">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label8">
@@ -199,17 +183,12 @@
                             <property name="label" translatable="yes">Sc_an cycles:</property>
                             <property name="use_underline">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="step_interval">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The time the scanner rests on a key or group before moving to the next. (in seconds)</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">step_interval_adjustment</property>
                             <property name="climb_rate">0.050000000000000003</property>
                             <property name="digits">2</property>
@@ -217,44 +196,27 @@
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="cycles">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The number of times the scanner cycles through the entire keyboard before it stops.</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">cycles_adjustment</property>
                             <property name="snap_to_ticks">True</property>
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkCheckButton" id="user_scan">
                             <property name="label" translatable="yes">Step _only during switch down</property>
-                            <property name="use_action_appearance">False</property>
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="receives_default">False</property>
                             <property name="tooltip_text" translatable="yes">Progress the highlight only while the switch is held down.</property>
                             <property name="use_underline">True</property>
-                            <property name="xalign">0</property>
-                            <property name="draw_indicator">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">2</property>
-                            <property name="width">2</property>
-                          </packing>
                         </child>
                       </object>
                     </child>
@@ -278,10 +240,6 @@
                             <property name="use_underline">True</property>
                             <property name="mnemonic_widget">forward_interval</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label4">
@@ -292,17 +250,12 @@
                             <property name="use_underline">True</property>
                             <property name="mnemonic_widget">backtrack_interval</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="forward_interval">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The time the scanner rests on a key  while progressing forward. (in seconds)</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">forward_interval_adjustment</property>
                             <property name="climb_rate">0.01</property>
                             <property name="digits">2</property>
@@ -310,17 +263,12 @@
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="backtrack_interval">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The time the scanner rests on a key  while moving backwards. (in seconds)</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">backtrack_interval_adjustment</property>
                             <property name="climb_rate">0.050000000000000003</property>
                             <property name="digits">2</property>
@@ -328,10 +276,6 @@
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">1</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label5">
@@ -341,10 +285,6 @@
                             <property name="label" translatable="yes">Backtrack _steps:</property>
                             <property name="use_underline">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">2</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label9">
@@ -354,49 +294,32 @@
                             <property name="label" translatable="yes">Sc_an cycles:</property>
                             <property name="use_underline">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">3</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="backtrack_steps">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The number of keys the scanner steps back before moving forward again.</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">backtrack_steps_adjustment</property>
                             <property name="climb_rate">1</property>
                             <property name="snap_to_ticks">True</property>
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">2</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="cycles_overscan">
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="tooltip_text" translatable="yes">The number of times the scanner cycles through the entire keyboard before it stops.</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">cycles_overscan_adjustment</property>
                             <property name="climb_rate">1</property>
                             <property name="snap_to_ticks">True</property>
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">3</property>
-                          </packing>
                         </child>
                       </object>
-                      <packing>
-                        <property name="position">1</property>
-                      </packing>
                     </child>
                     <child type="tab">
                       <placeholder/>
@@ -410,21 +333,13 @@
                         <child>
                           <object class="GtkCheckButton" id="alternate">
                             <property name="label" translatable="yes">_Alternate switch actions</property>
-                            <property name="use_action_appearance">False</property>
                             <property name="visible">True</property>
                             <property name="can_focus">True</property>
                             <property name="receives_default">False</property>
                             <property name="tooltip_text" translatable="yes">Swap the scan actions after every key activation. The Step action will become the Activate action and vice versa.</property>
                             <property name="halign">start</property>
                             <property name="use_underline">True</property>
-                            <property name="xalign">0.5</property>
-                            <property name="draw_indicator">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">1</property>
-                            <property name="width">2</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkLabel" id="label2">
@@ -435,10 +350,6 @@
                             <property name="label" translatable="yes">Sc_an cycles:</property>
                             <property name="use_underline">True</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">0</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                         <child>
                           <object class="GtkSpinButton" id="cycles_stepscan">
@@ -446,22 +357,14 @@
                             <property name="can_focus">True</property>
                             <property name="has_tooltip">True</property>
                             <property name="tooltip_text" translatable="yes">The number of times the scanner cycles through the entire keyboard before it stops.</property>
-                            <property name="invisible_char">•</property>
                             <property name="adjustment">cycles_overscan_adjustment</property>
                             <property name="climb_rate">1</property>
                             <property name="snap_to_ticks">True</property>
                             <property name="numeric">True</property>
                             <property name="update_policy">if-valid</property>
                           </object>
-                          <packing>
-                            <property name="left_attach">1</property>
-                            <property name="top_attach">0</property>
-                          </packing>
                         </child>
                       </object>
-                      <packing>
-                        <property name="position">2</property>
-                      </packing>
                     </child>
                     <child type="tab">
                       <placeholder/>
@@ -479,19 +382,11 @@
                           <placeholder/>
                         </child>
                       </object>
-                      <packing>
-                        <property name="position">3</property>
-                      </packing>
                     </child>
                     <child type="tab">
                       <placeholder/>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">2</property>
-                  </packing>
                 </child>
               </object>
             </child>
@@ -502,15 +397,15 @@
                 <property name="label" translatable="yes">Profiles</property>
                 <property name="yalign">0.50999999046325684</property>
               </object>
-              <packing>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
             <child>
               <object class="GtkBox" id="box3">
+                <property name="margin-start">12</property>
+                <property name="margin-end">12</property>
+                <property name="margin-top">12</property>
+                <property name="margin-bottom">12</property>
                 <property name="visible">True</property>
                 <property name="can_focus">False</property>
-                <property name="border_width">12</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">6</property>
                 <child>
@@ -525,11 +420,6 @@
                       <attribute name="weight" value="bold"/>
                     </attributes>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">0</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkComboBox" id="input_device_combo">
@@ -543,37 +433,25 @@
                       <object class="GtkCellRendererText" id="input_device_text_renderer"/>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">1</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkCheckButton" id="device_detach">
                     <property name="label" translatable="yes">_Use this device only for scanning</property>
-                    <property name="use_action_appearance">False</property>
                     <property name="visible">True</property>
                     <property name="can_focus">True</property>
                     <property name="receives_default">False</property>
                     <property name="tooltip_text" translatable="yes">The selected device should not control the system mouse cursor or the keyboard caret.</property>
-                    <property name="margin_left">12</property>
+                    <property name="margin-start">12</property>
                     <property name="use_underline">True</property>
-                    <property name="xalign">0.5</property>
-                    <property name="draw_indicator">True</property>
                   </object>
-                  <packing>
-                    <property name="expand">False</property>
-                    <property name="fill">True</property>
-                    <property name="position">2</property>
-                  </packing>
                 </child>
                 <child>
                   <object class="GtkScrolledWindow" id="scrolledwindow1">
+                    <property name="has-frame">True</property>
+                    <property name="vexpand">True</property>
                     <property name="visible">True</property>
                     <property name="can_focus">True</property>
                     <property name="margin_top">6</property>
-                    <property name="shadow_type">in</property>
                     <child>
                       <object class="GtkTreeView" id="device_mapping">
                         <property name="visible">True</property>
@@ -612,16 +490,8 @@
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">True</property>
-                    <property name="fill">True</property>
-                    <property name="position">3</property>
-                  </packing>
                 </child>
               </object>
-              <packing>
-                <property name="position">1</property>
-              </packing>
             </child>
             <child type="tab">
               <object class="GtkLabel" id="label10">
@@ -629,17 +499,8 @@
                 <property name="can_focus">False</property>
                 <property name="label" translatable="yes">Input Device</property>
               </object>
-              <packing>
-                <property name="position">1</property>
-                <property name="tab_fill">False</property>
-              </packing>
             </child>
           </object>
-          <packing>
-            <property name="expand">True</property>
-            <property name="fill">True</property>
-            <property name="position">1</property>
-          </packing>
         </child>
       </object>
     </child>

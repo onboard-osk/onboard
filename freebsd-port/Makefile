@@ -21,7 +21,9 @@ BUILD_DEPENDS=	${PYTHON_PKGNAMEPREFIX}python-distutils-extra>0:devel/py-python-d
 LIB_DEPENDS=	libhunspell-1.7.so:textproc/hunspell \
 		libcanberra.so:audio/libcanberra \
 		libdconf.so:devel/dconf \
-		libudev.so:devel/libudev-devd
+		libudev.so:devel/libudev-devd \
+		libwayland-client.so:graphics/wayland \
+		libxkbcommon.so:x11/libxkbcommon
 RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}dbus>0:devel/py-dbus@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}cairo>0:graphics/py-cairo@${PY_FLAVOR} \
 		gsettings-desktop-schemas>0:devel/gsettings-desktop-schemas \
@@ -31,7 +33,7 @@ RUN_DEPENDS=	${PYTHON_PKGNAMEPREFIX}dbus>0:devel/py-dbus@${PY_FLAVOR} \
 
 USES=		compiler:c++11-lang gettext gnome localbase pkgconfig python \
 		shebangfix desktop-file-utils xorg
-USE_GNOME=	cairo gtk30 pygobject3
+USE_GNOME=	cairo gtk40 pygobject3
 USE_XORG=	x11 xi xtst xkbfile
 USE_PYTHON=	distutils autoplist
 SHEBANG_FILES=	onboard onboard-settings

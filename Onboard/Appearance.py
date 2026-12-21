@@ -474,10 +474,11 @@ class ColorScheme(object):
         """
 
         if state is None:
-            state = key.get_state()
-            if "insensitive" in state:
-                state["insensitive"] = not key.sensitive
-                del state["sensitive"]
+            state = dict(key.get_state())
+            # get_state() reports the positive "sensitive" flag; the colour
+            # rules match the negative "insensitive" state.
+            if "sensitive" in state:
+                state["insensitive"] = not state.pop("sensitive")
 
         rgb = None
         opacity = None
@@ -697,15 +698,11 @@ class ColorScheme(object):
                 rgba = colors["locked"]
             elif state.get("active"):
                 rgba = colors["active"]
-            elif state.get("hover"):
-                rgba = colors["hover"]
             else:
                 rgba = colors["fill"]
 
         elif element == "stroke":
             rgba == colors["stroke"]
-            if state.get("hover"):
-                rgba = colors["hover"]
         elif element == "label":
 
             if key.is_correction_key():
@@ -713,9 +710,6 @@ class ColorScheme(object):
             else:
                 rgba = colors["label"]
 
-            if state.get("hover"):
-                rgba = colors["hover"]
-                
             # dim label color for insensitive keys
             if state.get("insensitive"):
                 rgba = self._get_insensitive_color(key, state, element)
@@ -1466,17 +1460,12 @@ class KeyColor(Color):
             default = value  # "don't care", always match unspecified states
 
             if element == "fill" and \
-               attr in ["active", "locked", "pressed", "scanned", "hover"] and \
+               attr in ["active", "locked", "pressed", "scanned"] and \
                not attr in self.state:
                 default = False   # consider unspecified states to be False
 
             if (element == "label" or element == "secondary-label") and \
-               attr in [ "insensitive", "pressed", "hover"] and \
-               not attr in self.state:
-                default = False   # consider unspecified states to be False
-                
-            if (element == "stroke") and \
-               attr in [ "hover", "pressed" ] and \
+               attr in ["insensitive"] and \
                not attr in self.state:
                 default = False   # consider unspecified states to be False
 
