@@ -23,6 +23,7 @@ import os
 import subprocess
 import gettext
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 
 from Onboard.utils import open_utf8
 
@@ -235,7 +236,7 @@ class ISOCodes:
             path = "/usr/local/share/xml/iso-codes/iso_639.xml"
 
         with open_utf8(path) as f:
-            dom = minidom.parse(f).documentElement
+            dom = safe_minidom.parse(f).documentElement
             for node in dom.getElementsByTagName("iso_639_entry"):
 
                 lang_code = self._get_attr(node, "iso_639_1_code")
@@ -253,7 +254,7 @@ class ISOCodes:
             path = "/usr/local/share/xml/iso-codes/iso_3166.xml"
 
         with open_utf8(path) as f:
-            dom = minidom.parse(f).documentElement
+            dom = safe_minidom.parse(f).documentElement
             for node in dom.getElementsByTagName("iso_3166_entry"):
 
                 country_code = self._get_attr(node, "alpha_2_code")

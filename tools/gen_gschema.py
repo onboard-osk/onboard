@@ -101,8 +101,8 @@ def generate_gschema_override(schema_file):
     override_content = DEFAULT_OVERRIDE.format(font=selected_font)
 
     # Write the override file
-    with open(schema_file, "w") as f:
-        f.write(override_content)
+    import pathlib
+    pathlib.Path(schema_file).write_text(override_content)
 
     print("Generated GSettings override file: {}".format(schema_file))
 

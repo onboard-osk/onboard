@@ -335,7 +335,8 @@ class _TestMultiOrderLoadingRobustness(_TestMultiOrder):
                                                    [ngram, count]))
 
     def _write_contents(self, fn, lines):
-        with open(fn, mode="w", encoding="UTF-8") as f:
+        import pathlib
+        with pathlib.Path(fn).open(mode="w", encoding="UTF-8") as f:
             for l in lines:
                 f.write(l)
 

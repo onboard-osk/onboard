@@ -25,6 +25,7 @@ import locale
 from bisect import bisect_left
 from contextlib import contextmanager
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 from urllib.request import urlopen
 import re
 from collections import OrderedDict
@@ -220,7 +221,7 @@ class UnicodeDataGenerator:
     @contextmanager
     def _parse_xml(self, path):
         with open(path, "r", encoding="UTF-8") as f:
-            with minidom.parse(f).documentElement as dom:
+            with safe_minidom.parse(f).documentElement as dom:
                 yield dom
 
     @staticmethod

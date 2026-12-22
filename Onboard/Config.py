@@ -307,13 +307,6 @@ class Config(ConfigObject):
         self.quirks = None  # WMQuirks instance, provided by KbdWindow for now
         self.startup_delay = options.startup_delay
 
-        # optionally log to file; everything, including stack traces
-        if 0:
-            options.debug = "debug"
-            logfile = open("/tmp/onboard.log", "w")
-            sys.stdout = logfile
-            sys.stderr = logfile
-
         # setup logging
         min_level_name = None
         max_level_name = None

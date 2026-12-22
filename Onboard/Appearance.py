@@ -31,6 +31,7 @@ _logger = logging.getLogger("Appearance")
 
 import xml
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 import sys
 import os
 import re
@@ -284,7 +285,7 @@ class Theme:
 
         _file = open_utf8(filename)
         try:
-            domdoc = minidom.parse(_file).documentElement
+            domdoc = safe_minidom.parse(_file).documentElement
             try:
                 theme = Theme()
 
@@ -991,7 +992,7 @@ class ColorScheme(object):
 
         f = open_utf8(filename)
         try:
-            dom = minidom.parse(f).documentElement
+            dom = safe_minidom.parse(f).documentElement
             name = dom.attributes["name"].value
 
             # check layout format

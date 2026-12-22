@@ -2672,7 +2672,8 @@ class ModelErrorRecovery:
         >>> mc = ModelErrorRecovery()
 
         >>> def touch(fn):
-        ...     with open(fn, mode="w") as f: pass
+        ...     import pathlib
+        ...     pathlib.Path(fn).touch()
         >>>
         >>> def test(fn):
         ...    mc._report_load_error(fn, "Failed to load model", True)

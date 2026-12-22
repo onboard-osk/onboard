@@ -29,6 +29,7 @@ import re
 import sys
 import shutil
 from xml.dom import minidom
+import defusedxml.minidom as safe_minidom
 
 from Onboard                 import Exceptions
 from Onboard                 import KeyCommon
@@ -163,7 +164,7 @@ class LayoutLoaderSVG:
             return None
 
         # make sure unlink is called
-        with minidom.parse(f).documentElement as dom:
+        with safe_minidom.parse(f).documentElement as dom:
 
             # check layout format, no format version means legacy layout
             format = self.LAYOUT_FORMAT_LEGACY
@@ -760,7 +761,7 @@ class LayoutLoaderSVG:
         filename = os.path.join(self._root_layout_dir, filename)
         try:
             with open_utf8(filename) as svg_file:
-                svg_dom = minidom.parse(svg_file).documentElement
+                svg_dom = safe_minidom.parse(svg_file).documentElement
                 svg_nodes = self._parse_svg(svg_dom)
                 svg_nodes = {node.id : node for node in svg_nodes}
         except Exceptions.LayoutFileError as ex:
@@ -1044,7 +1045,7 @@ class LayoutLoaderSVG:
 
         try:
             with open_utf8(src_filename) as f:
-                domdoc = minidom.parse(f)
+                domdoc = safe_minidom.parse(f)
                 keyboard_node = domdoc.documentElement
 
                 # check layout format
@@ -1125,7 +1126,7 @@ class LayoutLoaderSVG:
         results = []
         domdoc = None
         with open_utf8(filename) as f:
-            domdoc = minidom.parse(f).documentElement
+            domdoc = safe_minidom.parse(f).documentElement
 
         if domdoc:
             filenames = {}
