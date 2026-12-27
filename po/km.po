@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 01:31+0100\n"
+"POT-Creation-Date: 2026-12-27 23:17+0100\n"
 "PO-Revision-Date: 2011-10-11 15:00+0000\n"
 "Last-Translator: Nguon Chan <Unknown>\n"
 "Language-Team: Khmer <km@li.org>\n"
@@ -357,15 +357,15 @@ msgid "_Close"
 msgstr "បិទ"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:870
 msgid "Core layouts"
 msgstr "ប្លង់​សំខាន់"
 
-#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:871
 msgid "Contributions"
 msgstr "ការ​ចូលរួម"
 
-#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:872
 msgid "My layouts"
 msgstr ""
 
@@ -527,41 +527,41 @@ msgstr ""
 "សំណើ​ត្រូវ​បាន​កំណត់​ឡើង​វិញ, ប៉ុន្តែ​ឯកសារ​ដែល​មាន​កំហុស​នឹង​នៅ​តែ​មាន \n"
 "'{}'"
 
-#: ../Onboard/settings.py:317
+#: ../Onboard/settings.py:327
 msgid "Onboard Preferences"
 msgstr "ចំណូលចិត្ត​ Onboard"
 
 #. touch_feedback_size_label: 0=auto, i.e. let Onboard guess
 #. the size of the label popup.
-#: ../Onboard/settings.py:693
+#: ../Onboard/settings.py:703
 msgid "auto"
 msgstr ""
 
-#: ../Onboard/settings.py:776
+#: ../Onboard/settings.py:786
 msgid "Copy layout '{}' to this new name:"
 msgstr "ចម្លង​ប្លង់ '{}' ទៅ​ឈ្មោះ​ថ្មី​នេះ៖"
 
-#: ../Onboard/settings.py:789
+#: ../Onboard/settings.py:799
 msgid "Delete layout '{}'?"
 msgstr "លុប​ប្លង់ '{}'?"
 
-#: ../Onboard/settings.py:837
+#: ../Onboard/settings.py:847
 msgid "System settings not found ({}): {}"
 msgstr "រក​មិន​ឃើញ​ការ​កំណត់​ប្រព័ន្ធ​ឡើយ ({}): {}"
 
-#: ../Onboard/settings.py:897
+#: ../Onboard/settings.py:907
 msgid "Author: {}"
 msgstr "អ្នក​និពន្ធ៖ {}"
 
-#: ../Onboard/settings.py:901
+#: ../Onboard/settings.py:911
 msgid "About Layout"
 msgstr "អំពី​ប្លង់"
 
-#: ../Onboard/settings.py:1006
+#: ../Onboard/settings.py:1016
 msgid "Enter a name for the new theme:"
 msgstr "បញ្ចូល​ឈ្មោះ​សម្រាប់​រូបតំណាង​ផ្ទាំង​ថ្មី ៖"
 
-#: ../Onboard/settings.py:1014
+#: ../Onboard/settings.py:1024
 #, python-brace-format
 msgid ""
 "This theme file already exists.\n"
@@ -574,187 +574,187 @@ msgstr ""
 "\n"
 "សរសេរ​ជាន់​លើ​វា ?"
 
-#: ../Onboard/settings.py:1031
+#: ../Onboard/settings.py:1041
 msgid "Reset selected theme to Onboard defaults?"
 msgstr "កំណត់​រូបតំណាង​ផ្ទាំង​ដែល​បាន​ជ្រើស​ឡើង​វិញ​ចំពោះ Onboard លំនាំដើម​ឬ ?"
 
-#: ../Onboard/settings.py:1033
+#: ../Onboard/settings.py:1043
 msgid "Delete selected theme?"
 msgstr "លុប​រូបតំណាង​ផ្ទាំង​ដែល​បាន​ជ្រើស​ឬ ?"
 
 #. Translators: reset button of Preferences->Theme.
-#: ../Onboard/settings.py:1162
+#: ../Onboard/settings.py:1172
 msgid "_Reset"
 msgstr "កំណត់​ឡើង​វិញ"
 
 #. Translators: delete button of Preferences->Theme. It used to be
 #. stock item STOCK_DELETE until Gtk 3.10 deprecated those.
-#: ../Onboard/settings.py:1166
+#: ../Onboard/settings.py:1176
 msgid "_Delete"
 msgstr "លុប"
 
 #. Translators: header of a tree view column with toggles to ignore
 #. keyboard devices (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1303
+#: ../Onboard/settings.py:1313
 msgid "Ignore"
 msgstr ""
 
 #. Translators: header of a tree view column with device names
 #. (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1307
+#: ../Onboard/settings.py:1317
 msgid "Device"
 msgstr ""
 
-#: ../Onboard/settings.py:1562
+#: ../Onboard/settings.py:1572
 msgid "Normal"
 msgstr ""
 
-#: ../Onboard/settings.py:1563
+#: ../Onboard/settings.py:1573
 #, fuzzy
 msgid "Hover"
 msgstr "សំកាំង​នៅ​ពេល​ចុច"
 
-#: ../Onboard/settings.py:1564
+#: ../Onboard/settings.py:1574
 msgid "Pressed"
 msgstr ""
 
-#: ../Onboard/settings.py:1565
+#: ../Onboard/settings.py:1575
 #, fuzzy
 msgid "Active"
 msgstr "ធ្វើ​ឲ្យ​សកម្ម"
 
-#: ../Onboard/settings.py:1566
+#: ../Onboard/settings.py:1576
 #, fuzzy
 msgid "Locked"
 msgstr "ចាក់​សោ"
 
-#: ../Onboard/settings.py:1567
+#: ../Onboard/settings.py:1577
 #, fuzzy
 msgid "Scanned"
 msgstr "កំពុងមើលត្រួសៗ"
 
 #. Key style with flat fill- and border colors
-#: ../Onboard/settings.py:1670
+#: ../Onboard/settings.py:1680
 msgid "Flat"
 msgstr "រាបស្នើ"
 
 #. Key style with simple gradients
-#: ../Onboard/settings.py:1672 ../settings_theme_dialog.ui.h:6
+#: ../Onboard/settings.py:1682 ../settings_theme_dialog.ui.h:6
 msgid "Gradient"
 msgstr "ជម្រាល"
 
 #. Key style for dish-like key caps
-#: ../Onboard/settings.py:1674
+#: ../Onboard/settings.py:1684
 msgid "Dish"
 msgstr "ចាន"
 
-#: ../Onboard/settings.py:1711
+#: ../Onboard/settings.py:1721
 #, fuzzy
 msgid "Built-in Color Schemes"
 msgstr "ពណ៌​ជម្រើស"
 
-#: ../Onboard/settings.py:1713
+#: ../Onboard/settings.py:1723
 #, fuzzy
 msgid "Custom Color Schemes"
 msgstr "ពណ៌​ជម្រើស"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 msgid "Fill"
 msgstr ""
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Border"
 msgstr "ស៊ុម"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Label"
 msgstr "ស្លាក"
 
-#: ../Onboard/settings.py:1737
+#: ../Onboard/settings.py:1747
 msgid "{} {} color"
 msgstr ""
 
-#: ../Onboard/settings.py:1745
+#: ../Onboard/settings.py:1755
 #, fuzzy
 msgid "Background"
 msgstr "ផ្ទៃខាងក្រោយ៖"
 
-#: ../Onboard/settings.py:1750
+#: ../Onboard/settings.py:1760
 #, fuzzy
 msgid "Keyboard background color"
 msgstr "គ្មាន​ផ្ទៃខាងក្រោយ​ឡើយ"
 
-#: ../Onboard/settings.py:1806
+#: ../Onboard/settings.py:1816
 msgid "{} Custom Colors"
 msgstr ""
 
-#: ../Onboard/settings.py:1893 ../Onboard/settings.py:1950
+#: ../Onboard/settings.py:1903 ../Onboard/settings.py:1960
 msgid "Default"
 msgstr "លំនាំដើម"
 
-#: ../Onboard/settings.py:1934
+#: ../Onboard/settings.py:1944
 msgid "Bold"
 msgstr "ដិត"
 
-#: ../Onboard/settings.py:1936
+#: ../Onboard/settings.py:1946
 msgid "Italic"
 msgstr "ទ្រេត"
 
-#: ../Onboard/settings.py:1938
+#: ../Onboard/settings.py:1948
 msgid "Condensed"
 msgstr "ញឹក"
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid ""
 msgstr ""
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid "Ubuntu Logo"
 msgstr "រូប​សញ្ញា​អូប៊ុនទូ"
 
-#: ../Onboard/settings.py:2116
+#: ../Onboard/settings.py:2126
 msgid "Step"
 msgstr "ជំហាន"
 
-#: ../Onboard/settings.py:2117
+#: ../Onboard/settings.py:2127
 msgid "Left"
 msgstr "ឆ្វេង"
 
-#: ../Onboard/settings.py:2118
+#: ../Onboard/settings.py:2128
 msgid "Right"
 msgstr "ស្ដាំ"
 
-#: ../Onboard/settings.py:2119
+#: ../Onboard/settings.py:2129
 msgid "Up"
 msgstr "ឡើង​លើ"
 
-#: ../Onboard/settings.py:2120
+#: ../Onboard/settings.py:2130
 msgid "Down"
 msgstr "ចុះក្រោម"
 
-#: ../Onboard/settings.py:2121
+#: ../Onboard/settings.py:2131
 msgid "Activate"
 msgstr "ធ្វើ​ឲ្យ​សកម្ម"
 
-#: ../Onboard/settings.py:2290
+#: ../Onboard/settings.py:2300
 msgid "Action:"
 msgstr "សកម្មភាព ៖"
 
-#: ../Onboard/settings.py:2454
+#: ../Onboard/settings.py:2464
 msgid "Disabled"
 msgstr "បាន​បិទ"
 
-#: ../Onboard/settings.py:2460
+#: ../Onboard/settings.py:2470
 msgid "Button"
 msgstr "ប៊ូតុង"
 
-#: ../Onboard/settings.py:2515 ../Onboard/settings.py:2560
+#: ../Onboard/settings.py:2525 ../Onboard/settings.py:2570
 msgid "Press a button..."
 msgstr "ចុច​ប៊ូតុង..."
 
-#: ../Onboard/settings.py:2562
+#: ../Onboard/settings.py:2572
 msgid "Press a key..."
 msgstr "ចុច​គ្រាប់​ចុច..."
 

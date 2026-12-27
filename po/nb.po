@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 01:31+0100\n"
+"POT-Creation-Date: 2026-12-27 23:17+0100\n"
 "PO-Revision-Date: 2014-05-09 19:31+0000\n"
 "Last-Translator: Åka Sikrom <Unknown>\n"
 "Language-Team: Norwegian Bokmal <nb@li.org>\n"
@@ -367,15 +367,15 @@ msgid "_Close"
 msgstr ""
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:870
 msgid "Core layouts"
 msgstr "Kjerneutforminger"
 
-#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:871
 msgid "Contributions"
 msgstr "Bidragsytere"
 
-#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:872
 msgid "My layouts"
 msgstr "Mine utforminger"
 
@@ -541,41 +541,41 @@ msgstr ""
 "her: \n"
 "«{}»"
 
-#: ../Onboard/settings.py:317
+#: ../Onboard/settings.py:327
 msgid "Onboard Preferences"
 msgstr "Onboard-brukervalg"
 
 #. touch_feedback_size_label: 0=auto, i.e. let Onboard guess
 #. the size of the label popup.
-#: ../Onboard/settings.py:693
+#: ../Onboard/settings.py:703
 msgid "auto"
 msgstr ""
 
-#: ../Onboard/settings.py:776
+#: ../Onboard/settings.py:786
 msgid "Copy layout '{}' to this new name:"
 msgstr "Kopier utforminga «{}» til dette nye navnet:"
 
-#: ../Onboard/settings.py:789
+#: ../Onboard/settings.py:799
 msgid "Delete layout '{}'?"
 msgstr "Vil du slette utforminga «{}»?"
 
-#: ../Onboard/settings.py:837
+#: ../Onboard/settings.py:847
 msgid "System settings not found ({}): {}"
 msgstr "Fant ikke systeminnstillinger ({}): {}"
 
-#: ../Onboard/settings.py:897
+#: ../Onboard/settings.py:907
 msgid "Author: {}"
 msgstr "Forfatter: {}"
 
-#: ../Onboard/settings.py:901
+#: ../Onboard/settings.py:911
 msgid "About Layout"
 msgstr "Om utforminga"
 
-#: ../Onboard/settings.py:1006
+#: ../Onboard/settings.py:1016
 msgid "Enter a name for the new theme:"
 msgstr "Gi et navn til det nye temaet:"
 
-#: ../Onboard/settings.py:1014
+#: ../Onboard/settings.py:1024
 #, python-brace-format
 msgid ""
 "This theme file already exists.\n"
@@ -588,187 +588,187 @@ msgstr ""
 "\n"
 "Vil du overskrive det?"
 
-#: ../Onboard/settings.py:1031
+#: ../Onboard/settings.py:1041
 msgid "Reset selected theme to Onboard defaults?"
 msgstr "Tilbakestille valgt tema til Onboard-standardverdier?"
 
-#: ../Onboard/settings.py:1033
+#: ../Onboard/settings.py:1043
 msgid "Delete selected theme?"
 msgstr "Slett valgt tema?"
 
 #. Translators: reset button of Preferences->Theme.
-#: ../Onboard/settings.py:1162
+#: ../Onboard/settings.py:1172
 msgid "_Reset"
 msgstr "_Tilbakestill"
 
 #. Translators: delete button of Preferences->Theme. It used to be
 #. stock item STOCK_DELETE until Gtk 3.10 deprecated those.
-#: ../Onboard/settings.py:1166
+#: ../Onboard/settings.py:1176
 msgid "_Delete"
 msgstr "_Slett"
 
 #. Translators: header of a tree view column with toggles to ignore
 #. keyboard devices (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1303
+#: ../Onboard/settings.py:1313
 msgid "Ignore"
 msgstr ""
 
 #. Translators: header of a tree view column with device names
 #. (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1307
+#: ../Onboard/settings.py:1317
 msgid "Device"
 msgstr ""
 
-#: ../Onboard/settings.py:1562
+#: ../Onboard/settings.py:1572
 msgid "Normal"
 msgstr ""
 
-#: ../Onboard/settings.py:1563
+#: ../Onboard/settings.py:1573
 #, fuzzy
 msgid "Hover"
 msgstr "Sveveklikk"
 
-#: ../Onboard/settings.py:1564
+#: ../Onboard/settings.py:1574
 msgid "Pressed"
 msgstr ""
 
-#: ../Onboard/settings.py:1565
+#: ../Onboard/settings.py:1575
 #, fuzzy
 msgid "Active"
 msgstr "Aktiver"
 
-#: ../Onboard/settings.py:1566
+#: ../Onboard/settings.py:1576
 #, fuzzy
 msgid "Locked"
 msgstr "Lås"
 
-#: ../Onboard/settings.py:1567
+#: ../Onboard/settings.py:1577
 #, fuzzy
 msgid "Scanned"
 msgstr "Søker"
 
 #. Key style with flat fill- and border colors
-#: ../Onboard/settings.py:1670
+#: ../Onboard/settings.py:1680
 msgid "Flat"
 msgstr "Flat"
 
 #. Key style with simple gradients
-#: ../Onboard/settings.py:1672 ../settings_theme_dialog.ui.h:6
+#: ../Onboard/settings.py:1682 ../settings_theme_dialog.ui.h:6
 msgid "Gradient"
 msgstr "Fargeovergang"
 
 #. Key style for dish-like key caps
-#: ../Onboard/settings.py:1674
+#: ../Onboard/settings.py:1684
 msgid "Dish"
 msgstr "Dish"
 
-#: ../Onboard/settings.py:1711
+#: ../Onboard/settings.py:1721
 #, fuzzy
 msgid "Built-in Color Schemes"
 msgstr "Fargeoppsett"
 
-#: ../Onboard/settings.py:1713
+#: ../Onboard/settings.py:1723
 #, fuzzy
 msgid "Custom Color Schemes"
 msgstr "Fargeoppsett"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 msgid "Fill"
 msgstr ""
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Border"
 msgstr "_Kantlinje:"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Label"
 msgstr "Etiketter"
 
-#: ../Onboard/settings.py:1737
+#: ../Onboard/settings.py:1747
 msgid "{} {} color"
 msgstr ""
 
-#: ../Onboard/settings.py:1745
+#: ../Onboard/settings.py:1755
 #, fuzzy
 msgid "Background"
 msgstr "_Bakgrunn:"
 
-#: ../Onboard/settings.py:1750
+#: ../Onboard/settings.py:1760
 #, fuzzy
 msgid "Keyboard background color"
 msgstr "_Ingen bakgrunn"
 
-#: ../Onboard/settings.py:1806
+#: ../Onboard/settings.py:1816
 msgid "{} Custom Colors"
 msgstr ""
 
-#: ../Onboard/settings.py:1893 ../Onboard/settings.py:1950
+#: ../Onboard/settings.py:1903 ../Onboard/settings.py:1960
 msgid "Default"
 msgstr "Standard"
 
-#: ../Onboard/settings.py:1934
+#: ../Onboard/settings.py:1944
 msgid "Bold"
 msgstr "Fet"
 
-#: ../Onboard/settings.py:1936
+#: ../Onboard/settings.py:1946
 msgid "Italic"
 msgstr "Kursiv"
 
-#: ../Onboard/settings.py:1938
+#: ../Onboard/settings.py:1948
 msgid "Condensed"
 msgstr "Sammentrykket"
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid ""
 msgstr ""
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid "Ubuntu Logo"
 msgstr "Ubuntu-logo"
 
-#: ../Onboard/settings.py:2116
+#: ../Onboard/settings.py:2126
 msgid "Step"
 msgstr "Trinn"
 
-#: ../Onboard/settings.py:2117
+#: ../Onboard/settings.py:2127
 msgid "Left"
 msgstr "Venstre"
 
-#: ../Onboard/settings.py:2118
+#: ../Onboard/settings.py:2128
 msgid "Right"
 msgstr "Høyre"
 
-#: ../Onboard/settings.py:2119
+#: ../Onboard/settings.py:2129
 msgid "Up"
 msgstr "Opp"
 
-#: ../Onboard/settings.py:2120
+#: ../Onboard/settings.py:2130
 msgid "Down"
 msgstr "Ned"
 
-#: ../Onboard/settings.py:2121
+#: ../Onboard/settings.py:2131
 msgid "Activate"
 msgstr "Aktiver"
 
-#: ../Onboard/settings.py:2290
+#: ../Onboard/settings.py:2300
 msgid "Action:"
 msgstr "Handling:"
 
-#: ../Onboard/settings.py:2454
+#: ../Onboard/settings.py:2464
 msgid "Disabled"
 msgstr "Deaktivert"
 
-#: ../Onboard/settings.py:2460
+#: ../Onboard/settings.py:2470
 msgid "Button"
 msgstr "Knapp"
 
-#: ../Onboard/settings.py:2515 ../Onboard/settings.py:2560
+#: ../Onboard/settings.py:2525 ../Onboard/settings.py:2570
 msgid "Press a button..."
 msgstr "Trykk på en knapp..."
 
-#: ../Onboard/settings.py:2562
+#: ../Onboard/settings.py:2572
 msgid "Press a key..."
 msgstr "Trykk på en tast..."
 

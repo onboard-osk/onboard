@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 01:31+0100\n"
+"POT-Creation-Date: 2026-12-27 23:17+0100\n"
 "PO-Revision-Date: 2015-03-26 14:03+0000\n"
 "Last-Translator: RHOsanghoon <dr.noul@gmail.com>\n"
 "Language-Team: Korean <ko@li.org>\n"
@@ -364,15 +364,15 @@ msgid "_Close"
 msgstr "닫기(_C)"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:870
 msgid "Core layouts"
 msgstr "핵심 레이아웃"
 
-#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:871
 msgid "Contributions"
 msgstr "기여자"
 
-#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:872
 msgid "My layouts"
 msgstr ""
 
@@ -534,41 +534,41 @@ msgstr ""
 "\n"
 "추천이 초기화되어야 하지만, 오류가 있는 파일이 '{}'에 남습니다."
 
-#: ../Onboard/settings.py:317
+#: ../Onboard/settings.py:327
 msgid "Onboard Preferences"
 msgstr "온보드 설정"
 
 #. touch_feedback_size_label: 0=auto, i.e. let Onboard guess
 #. the size of the label popup.
-#: ../Onboard/settings.py:693
+#: ../Onboard/settings.py:703
 msgid "auto"
 msgstr ""
 
-#: ../Onboard/settings.py:776
+#: ../Onboard/settings.py:786
 msgid "Copy layout '{}' to this new name:"
 msgstr "'{}' 레이아웃을 새로운 이름으로 복사:"
 
-#: ../Onboard/settings.py:789
+#: ../Onboard/settings.py:799
 msgid "Delete layout '{}'?"
 msgstr "'{}' 레이아웃을 삭제할까요?"
 
-#: ../Onboard/settings.py:837
+#: ../Onboard/settings.py:847
 msgid "System settings not found ({}): {}"
 msgstr "시스템 설정을 찾을수 없습니다 ({}): {}"
 
-#: ../Onboard/settings.py:897
+#: ../Onboard/settings.py:907
 msgid "Author: {}"
 msgstr "저자: {}"
 
-#: ../Onboard/settings.py:901
+#: ../Onboard/settings.py:911
 msgid "About Layout"
 msgstr "About 레이아웃"
 
-#: ../Onboard/settings.py:1006
+#: ../Onboard/settings.py:1016
 msgid "Enter a name for the new theme:"
 msgstr "새로운 테마의 이름 정하기 :"
 
-#: ../Onboard/settings.py:1014
+#: ../Onboard/settings.py:1024
 #, python-brace-format
 msgid ""
 "This theme file already exists.\n"
@@ -581,185 +581,185 @@ msgstr ""
 "\n"
 "덮어 쓰시겠습니까?"
 
-#: ../Onboard/settings.py:1031
+#: ../Onboard/settings.py:1041
 msgid "Reset selected theme to Onboard defaults?"
 msgstr "선택하신 테마를 온보드 기본 테마로 설정하시겠습니까?"
 
-#: ../Onboard/settings.py:1033
+#: ../Onboard/settings.py:1043
 msgid "Delete selected theme?"
 msgstr "선택한 테마를 삭제하시겠습니까?"
 
 #. Translators: reset button of Preferences->Theme.
-#: ../Onboard/settings.py:1162
+#: ../Onboard/settings.py:1172
 msgid "_Reset"
 msgstr "초기화(_R)"
 
 #. Translators: delete button of Preferences->Theme. It used to be
 #. stock item STOCK_DELETE until Gtk 3.10 deprecated those.
-#: ../Onboard/settings.py:1166
+#: ../Onboard/settings.py:1176
 msgid "_Delete"
 msgstr "삭제하기(_D)"
 
 #. Translators: header of a tree view column with toggles to ignore
 #. keyboard devices (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1303
+#: ../Onboard/settings.py:1313
 msgid "Ignore"
 msgstr ""
 
 #. Translators: header of a tree view column with device names
 #. (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1307
+#: ../Onboard/settings.py:1317
 msgid "Device"
 msgstr ""
 
-#: ../Onboard/settings.py:1562
+#: ../Onboard/settings.py:1572
 msgid "Normal"
 msgstr ""
 
-#: ../Onboard/settings.py:1563
+#: ../Onboard/settings.py:1573
 #, fuzzy
 msgid "Hover"
 msgstr "호버 누름"
 
-#: ../Onboard/settings.py:1564
+#: ../Onboard/settings.py:1574
 msgid "Pressed"
 msgstr ""
 
-#: ../Onboard/settings.py:1565
+#: ../Onboard/settings.py:1575
 #, fuzzy
 msgid "Active"
 msgstr "활성화"
 
-#: ../Onboard/settings.py:1566
+#: ../Onboard/settings.py:1576
 msgid "Locked"
 msgstr ""
 
-#: ../Onboard/settings.py:1567
+#: ../Onboard/settings.py:1577
 #, fuzzy
 msgid "Scanned"
 msgstr "검색 중"
 
 #. Key style with flat fill- and border colors
-#: ../Onboard/settings.py:1670
+#: ../Onboard/settings.py:1680
 msgid "Flat"
 msgstr "평평하게"
 
 #. Key style with simple gradients
-#: ../Onboard/settings.py:1672 ../settings_theme_dialog.ui.h:6
+#: ../Onboard/settings.py:1682 ../settings_theme_dialog.ui.h:6
 msgid "Gradient"
 msgstr "부드러운 변화"
 
 #. Key style for dish-like key caps
-#: ../Onboard/settings.py:1674
+#: ../Onboard/settings.py:1684
 msgid "Dish"
 msgstr "접시 형태"
 
-#: ../Onboard/settings.py:1711
+#: ../Onboard/settings.py:1721
 #, fuzzy
 msgid "Built-in Color Schemes"
 msgstr "컬러 스키마(_m)"
 
-#: ../Onboard/settings.py:1713
+#: ../Onboard/settings.py:1723
 #, fuzzy
 msgid "Custom Color Schemes"
 msgstr "컬러 스키마(_m)"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 msgid "Fill"
 msgstr ""
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Border"
 msgstr "테두리(_B):"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Label"
 msgstr "이름표"
 
-#: ../Onboard/settings.py:1737
+#: ../Onboard/settings.py:1747
 msgid "{} {} color"
 msgstr ""
 
-#: ../Onboard/settings.py:1745
+#: ../Onboard/settings.py:1755
 msgid "Background"
 msgstr "배경 그림"
 
-#: ../Onboard/settings.py:1750
+#: ../Onboard/settings.py:1760
 #, fuzzy
 msgid "Keyboard background color"
 msgstr "배경 없음(_N)"
 
-#: ../Onboard/settings.py:1806
+#: ../Onboard/settings.py:1816
 msgid "{} Custom Colors"
 msgstr ""
 
-#: ../Onboard/settings.py:1893 ../Onboard/settings.py:1950
+#: ../Onboard/settings.py:1903 ../Onboard/settings.py:1960
 msgid "Default"
 msgstr "기본값"
 
-#: ../Onboard/settings.py:1934
+#: ../Onboard/settings.py:1944
 msgid "Bold"
 msgstr "진하게"
 
-#: ../Onboard/settings.py:1936
+#: ../Onboard/settings.py:1946
 msgid "Italic"
 msgstr "기울임"
 
-#: ../Onboard/settings.py:1938
+#: ../Onboard/settings.py:1948
 msgid "Condensed"
 msgstr "줄임"
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid ""
 msgstr ""
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid "Ubuntu Logo"
 msgstr "우분투 로고"
 
-#: ../Onboard/settings.py:2116
+#: ../Onboard/settings.py:2126
 msgid "Step"
 msgstr "단계"
 
-#: ../Onboard/settings.py:2117
+#: ../Onboard/settings.py:2127
 msgid "Left"
 msgstr "왼쪽"
 
-#: ../Onboard/settings.py:2118
+#: ../Onboard/settings.py:2128
 msgid "Right"
 msgstr "오른쪽"
 
-#: ../Onboard/settings.py:2119
+#: ../Onboard/settings.py:2129
 msgid "Up"
 msgstr "위"
 
-#: ../Onboard/settings.py:2120
+#: ../Onboard/settings.py:2130
 msgid "Down"
 msgstr "아래"
 
-#: ../Onboard/settings.py:2121
+#: ../Onboard/settings.py:2131
 msgid "Activate"
 msgstr "활성화"
 
-#: ../Onboard/settings.py:2290
+#: ../Onboard/settings.py:2300
 msgid "Action:"
 msgstr "동작:"
 
-#: ../Onboard/settings.py:2454
+#: ../Onboard/settings.py:2464
 msgid "Disabled"
 msgstr "사용하지 않음"
 
-#: ../Onboard/settings.py:2460
+#: ../Onboard/settings.py:2470
 msgid "Button"
 msgstr "버튼"
 
-#: ../Onboard/settings.py:2515 ../Onboard/settings.py:2560
+#: ../Onboard/settings.py:2525 ../Onboard/settings.py:2570
 msgid "Press a button..."
 msgstr "버튼을 누르세요...."
 
-#: ../Onboard/settings.py:2562
+#: ../Onboard/settings.py:2572
 msgid "Press a key..."
 msgstr "키를 누르십시오..."
 

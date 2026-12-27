@@ -14,7 +14,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: onboard\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 01:31+0100\n"
+"POT-Creation-Date: 2026-12-27 23:17+0100\n"
 "PO-Revision-Date: 2011-10-11 14:52+0000\n"
 "Last-Translator: samson <Unknown>\n"
 "Language-Team: Amharic <am@li.org>\n"
@@ -341,15 +341,15 @@ msgid "_Close"
 msgstr "_መዝጊያ"
 
 #. model.clear()
-#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:860
+#: ../Onboard/KeyboardWidget.py:2320 ../Onboard/settings.py:870
 msgid "Core layouts"
 msgstr ""
 
-#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:861
+#: ../Onboard/KeyboardWidget.py:2321 ../Onboard/settings.py:871
 msgid "Contributions"
 msgstr ""
 
-#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:862
+#: ../Onboard/KeyboardWidget.py:2322 ../Onboard/settings.py:872
 msgid "My layouts"
 msgstr ""
 
@@ -484,41 +484,41 @@ msgid ""
 "'{}'"
 msgstr ""
 
-#: ../Onboard/settings.py:317
+#: ../Onboard/settings.py:327
 msgid "Onboard Preferences"
 msgstr ""
 
 #. touch_feedback_size_label: 0=auto, i.e. let Onboard guess
 #. the size of the label popup.
-#: ../Onboard/settings.py:693
+#: ../Onboard/settings.py:703
 msgid "auto"
 msgstr ""
 
-#: ../Onboard/settings.py:776
+#: ../Onboard/settings.py:786
 msgid "Copy layout '{}' to this new name:"
 msgstr ""
 
-#: ../Onboard/settings.py:789
+#: ../Onboard/settings.py:799
 msgid "Delete layout '{}'?"
 msgstr ""
 
-#: ../Onboard/settings.py:837
+#: ../Onboard/settings.py:847
 msgid "System settings not found ({}): {}"
 msgstr ""
 
-#: ../Onboard/settings.py:897
+#: ../Onboard/settings.py:907
 msgid "Author: {}"
 msgstr "ደራሲው: {}"
 
-#: ../Onboard/settings.py:901
+#: ../Onboard/settings.py:911
 msgid "About Layout"
 msgstr ""
 
-#: ../Onboard/settings.py:1006
+#: ../Onboard/settings.py:1016
 msgid "Enter a name for the new theme:"
 msgstr ""
 
-#: ../Onboard/settings.py:1014
+#: ../Onboard/settings.py:1024
 #, python-brace-format
 msgid ""
 "This theme file already exists.\n"
@@ -527,183 +527,183 @@ msgid ""
 "Overwrite it?"
 msgstr ""
 
-#: ../Onboard/settings.py:1031
+#: ../Onboard/settings.py:1041
 msgid "Reset selected theme to Onboard defaults?"
 msgstr ""
 
-#: ../Onboard/settings.py:1033
+#: ../Onboard/settings.py:1043
 msgid "Delete selected theme?"
 msgstr ""
 
 #. Translators: reset button of Preferences->Theme.
-#: ../Onboard/settings.py:1162
+#: ../Onboard/settings.py:1172
 msgid "_Reset"
 msgstr "_እንደ ነበር መመለሻ"
 
 #. Translators: delete button of Preferences->Theme. It used to be
 #. stock item STOCK_DELETE until Gtk 3.10 deprecated those.
-#: ../Onboard/settings.py:1166
+#: ../Onboard/settings.py:1176
 msgid "_Delete"
 msgstr "_ማጥፊያ"
 
 #. Translators: header of a tree view column with toggles to ignore
 #. keyboard devices (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1303
+#: ../Onboard/settings.py:1313
 msgid "Ignore"
 msgstr ""
 
 #. Translators: header of a tree view column with device names
 #. (Preferences->Auto-show->External Keyboards).
-#: ../Onboard/settings.py:1307
+#: ../Onboard/settings.py:1317
 msgid "Device"
 msgstr ""
 
-#: ../Onboard/settings.py:1562
+#: ../Onboard/settings.py:1572
 msgid "Normal"
 msgstr ""
 
-#: ../Onboard/settings.py:1563
+#: ../Onboard/settings.py:1573
 #, fuzzy
 msgid "Hover"
 msgstr "ሁለት ጊዜ መጫኛ"
 
-#: ../Onboard/settings.py:1564
+#: ../Onboard/settings.py:1574
 msgid "Pressed"
 msgstr ""
 
-#: ../Onboard/settings.py:1565
+#: ../Onboard/settings.py:1575
 #, fuzzy
 msgid "Active"
 msgstr "ማስነሻ"
 
-#: ../Onboard/settings.py:1566
+#: ../Onboard/settings.py:1576
 msgid "Locked"
 msgstr ""
 
-#: ../Onboard/settings.py:1567
+#: ../Onboard/settings.py:1577
 msgid "Scanned"
 msgstr ""
 
 #. Key style with flat fill- and border colors
-#: ../Onboard/settings.py:1670
+#: ../Onboard/settings.py:1680
 msgid "Flat"
 msgstr "ጠፍጣፋ"
 
 #. Key style with simple gradients
-#: ../Onboard/settings.py:1672 ../settings_theme_dialog.ui.h:6
+#: ../Onboard/settings.py:1682 ../settings_theme_dialog.ui.h:6
 msgid "Gradient"
 msgstr "ከፍታ መለኪያ"
 
 #. Key style for dish-like key caps
-#: ../Onboard/settings.py:1674
+#: ../Onboard/settings.py:1684
 msgid "Dish"
 msgstr ""
 
-#: ../Onboard/settings.py:1711
+#: ../Onboard/settings.py:1721
 msgid "Built-in Color Schemes"
 msgstr ""
 
-#: ../Onboard/settings.py:1713
+#: ../Onboard/settings.py:1723
 msgid "Custom Color Schemes"
 msgstr ""
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 msgid "Fill"
 msgstr ""
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Border"
 msgstr "_ድንበር:"
 
-#: ../Onboard/settings.py:1723
+#: ../Onboard/settings.py:1733
 #, fuzzy
 msgid "Label"
 msgstr "ምልክቶች"
 
-#: ../Onboard/settings.py:1737
+#: ../Onboard/settings.py:1747
 msgid "{} {} color"
 msgstr ""
 
-#: ../Onboard/settings.py:1745
+#: ../Onboard/settings.py:1755
 #, fuzzy
 msgid "Background"
 msgstr "_መደብ:"
 
-#: ../Onboard/settings.py:1750
+#: ../Onboard/settings.py:1760
 #, fuzzy
 msgid "Keyboard background color"
 msgstr "መደብ _የለም"
 
-#: ../Onboard/settings.py:1806
+#: ../Onboard/settings.py:1816
 msgid "{} Custom Colors"
 msgstr ""
 
-#: ../Onboard/settings.py:1893 ../Onboard/settings.py:1950
+#: ../Onboard/settings.py:1903 ../Onboard/settings.py:1960
 msgid "Default"
 msgstr "ነባር"
 
-#: ../Onboard/settings.py:1934
+#: ../Onboard/settings.py:1944
 msgid "Bold"
 msgstr "ማድመቂያ"
 
-#: ../Onboard/settings.py:1936
+#: ../Onboard/settings.py:1946
 msgid "Italic"
 msgstr "ማዝመሚያ"
 
-#: ../Onboard/settings.py:1938
+#: ../Onboard/settings.py:1948
 msgid "Condensed"
 msgstr ""
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid ""
 msgstr ""
 
-#: ../Onboard/settings.py:1951
+#: ../Onboard/settings.py:1961
 msgid "Ubuntu Logo"
 msgstr "የኡቡንቱ አርማ"
 
-#: ../Onboard/settings.py:2116
+#: ../Onboard/settings.py:2126
 msgid "Step"
 msgstr "ደረጃ"
 
-#: ../Onboard/settings.py:2117
+#: ../Onboard/settings.py:2127
 msgid "Left"
 msgstr "በ ግራ"
 
-#: ../Onboard/settings.py:2118
+#: ../Onboard/settings.py:2128
 msgid "Right"
 msgstr "በ ቀኝ"
 
-#: ../Onboard/settings.py:2119
+#: ../Onboard/settings.py:2129
 msgid "Up"
 msgstr "ከ ላይ"
 
-#: ../Onboard/settings.py:2120
+#: ../Onboard/settings.py:2130
 msgid "Down"
 msgstr "ከ ታች"
 
-#: ../Onboard/settings.py:2121
+#: ../Onboard/settings.py:2131
 msgid "Activate"
 msgstr "ማስነሻ"
 
-#: ../Onboard/settings.py:2290
+#: ../Onboard/settings.py:2300
 msgid "Action:"
 msgstr "ተግባር:"
 
-#: ../Onboard/settings.py:2454
+#: ../Onboard/settings.py:2464
 msgid "Disabled"
 msgstr "ተሰናክሏል"
 
-#: ../Onboard/settings.py:2460
+#: ../Onboard/settings.py:2470
 msgid "Button"
 msgstr "ቁልፍ"
 
-#: ../Onboard/settings.py:2515 ../Onboard/settings.py:2560
+#: ../Onboard/settings.py:2525 ../Onboard/settings.py:2570
 msgid "Press a button..."
 msgstr "ቁልፍ ይጫኑ..."
 
-#: ../Onboard/settings.py:2562
+#: ../Onboard/settings.py:2572
 msgid "Press a key..."
 msgstr "ቁልፍ ይጫኑ..."
 
