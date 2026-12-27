@@ -96,6 +96,16 @@ class DialogBuilder(object):
             assert(widget)
         return widget
 
+    @staticmethod
+    def _notify_add(widget, config_object, key, callback):
+        """
+        Listen to changes of a config key for as long as the widget exists.
+        Else closed dialogs keep updating their destroyed widgets.
+        """
+        getattr(config_object, key + '_notify_add')(callback)
+        widget.connect("destroy", lambda w: \
+            getattr(config_object, key + '_notify_remove')(callback))
+
     # push button
     def bind_button(self, name, callback):
         w = self.wid(name)
@@ -112,7 +122,7 @@ class DialogBuilder(object):
         w.set_text(value)
         w.connect("changed", self._bind_entry_callback,
                   config_object, key, config_set_callback)
-        getattr(config_object, key + '_notify_add')(
+        self._notify_add(w, config_object, key,
             lambda x: self._notify_entry_callback(w, config_object, key,
                                                   config_get_callback))
 
@@ -142,7 +152,7 @@ class DialogBuilder(object):
         w.set_value(value)
         w.connect("value-changed", self._bind_spin_callback,
                   config_object, key, config_set_callback)
-        getattr(config_object, key + '_notify_add')( \
+        self._notify_add(w, config_object, key,
              lambda x: self._notify_spin_callback(w, config_object, key,
                                                      config_get_callback))
 
@@ -172,8 +182,8 @@ class DialogBuilder(object):
         w.set_value(value)
         w.connect("value-changed", self._bind_scale_callback,
                   config_object, key, config_set_callback)
-        getattr(config_object, key + '_notify_add')(w.set_value)
-        getattr(config_object, key + '_notify_add')(
+        self._notify_add(w, config_object, key, w.set_value)
+        self._notify_add(w, config_object, key,
             lambda x: self._notify_scale_callback(w, config_object, key,
                                                   config_get_callback))
 
@@ -204,7 +214,7 @@ class DialogBuilder(object):
         w.set_active(active)
         w.connect("toggled", self._bind_check_callback,
                   config_object, key, config_set_callback)
-        getattr(config_object, key + '_notify_add')( \
+        self._notify_add(w, config_object, key,
              lambda x: self._notify_check_callback(w, config_object, key,
                                                    config_get_callback))
 
@@ -239,7 +249,7 @@ class DialogBuilder(object):
         w.set_active_id(id)
         w.connect("changed", self._bind_combobox_callback,
                   config_object, key, config_set_callback)
-        getattr(config_object, key + '_notify_add')( \
+        self._notify_add(w, config_object, key,
              lambda x: self._notify_combobox_callback(w, config_object, key,
                                                      config_get_callback))
     def _notify_combobox_callback(self, widget,
