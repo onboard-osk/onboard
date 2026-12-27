@@ -34,7 +34,7 @@ from Onboard.Timer       import CallOnce, Timer
 from Onboard.WindowUtils import Orientation, WindowRectPersist, \
                                 WindowRectTracker, set_unity_property, \
                                 gtk_has_resize_grip_support, \
-                                get_monitor_dimensions, \
+                                get_monitor_dimensions, get_monitor_rects, \
                                 physical_to_monitor_pixel_size
 from Onboard import WaylandUtils
 from Onboard import WaylandGnomeExtensionUtils
@@ -1485,6 +1485,11 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             top_end_x   = rect.right() - 1
 
 
+        # A strut always extends to the edge of the root window. Don't reserve
+        # space if that would cover another monitor beyond the docking edge.
+        if self._is_monitor_beyond_docking_edge(geom, rect, edge):
+            top = bottom = 0
+
         struts = [0, 0, top, bottom, 0, 0, 0, 0,
                   top_start_x, top_end_x, bottom_start_x, bottom_end_x]
 
@@ -1493,6 +1498,18 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
             struts = [val * scale for val in struts]
 
         self._apply_struts(xid, struts)
+
+    def _is_monitor_beyond_docking_edge(self, geom, rect, edge):
+        """ Is there a monitor between docking edge and root window edge? """
+        for r in get_monitor_rects(self.get_screen()):
+            if r.left() < rect.right() and r.right() > rect.left():
+                if edge: # Bottom
+                    if r.top() >= geom.bottom():
+                        return True
+                else:    # Top
+                    if r.bottom() <= geom.top():
+                        return True
+        return False
 
     def _apply_struts(self, xid, struts = None):
         if self._current_struts != struts:
