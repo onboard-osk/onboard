@@ -1472,8 +1472,10 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
 
         if edge: # Bottom
             top    = 0
-            bottom = geom.h - area.bottom() + rect.h
-            #bottom = root.h - area.bottom() + rect.h
+            # Struts are relative to the root window, not to the monitor.
+            # Using the monitor height gave a negative strut for any monitor
+            # that is not at the top of the screen (e.g. stacked monitors).
+            bottom = root.h - area.bottom() + rect.h
             bottom_start_x = rect.left()
             bottom_end_x   = rect.right() - 1
         else:    # Top
