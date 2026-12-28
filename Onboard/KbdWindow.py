@@ -843,7 +843,7 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
 
         # self.detect_docking()
         if config.is_docking_enabled():
-            self.write_docking_size(self.get_screen_orientation(),
+            self.write_docking_size(self.get_docking_orientation(),
                                     self.get_size())
             self.update_docking()
         else:
@@ -1304,8 +1304,23 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         co.dock_height = size[1]
         co.apply()
 
+    def get_docking_orientation(self):
+        """
+        Orientation of the docking monitor. The whole screen can't tell,
+        e.g. two stacked landscape monitors would count as portrait.
+        """
+        geom = self.get_screen().get_monitor_geometry(
+            self.get_docking_monitor())
+        if geom.width >= geom.height:
+            return Orientation.LANDSCAPE
+        else:
+            return Orientation.PORTRAIT
+
     def get_orientation_config_object(self):
-        orientation = self.get_screen_orientation()
+        if config.is_docking_enabled():
+            orientation = self.get_docking_orientation()
+        else:
+            orientation = self.get_screen_orientation()
         if orientation == Orientation.LANDSCAPE:
             co = config.window.landscape
         else:
@@ -1532,6 +1547,8 @@ class KbdWindow(KbdWindowBase, WindowRectPersist, Gtk.Window):
         edge = config.window.docking_edge
 
         width, height = self.get_dock_size()
+        # don't let bogus sizes cover the whole monitor or more
+        height = min(height, geom.h * 2 // 3)
         rect = Rect(area.x, 0, area.w, height)
         if edge: # Bottom
             rect.y = area.y + area.h - height
